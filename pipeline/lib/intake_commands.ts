@@ -19,6 +19,7 @@ import type { CliDeps } from './commands.ts';
 import { sha256Hex } from './hash.ts';
 import { gitShowOf } from './ids.ts';
 import {
+  INTAKE,
   PARTS,
   PASSES,
   RANGE,
@@ -57,8 +58,30 @@ import {
   type RankSet,
   type TargetInfo,
 } from './intake.ts';
+import {
+  checkResult,
+  exportEntries,
+  readChecks,
+  type PicksFile,
+} from './intake_check.ts';
 import { findRecord, readAttempts, type Attempt } from './intake_collect.ts';
 import { appPath, contactSheets, intakeCache, makeCopies, sheetDir, sheetsFor } from './intake_images.ts';
+import {
+  RUNG_NAMES,
+  STRATA,
+  drawPicks,
+  haikuSplit,
+  ladderState,
+  observeReport,
+  seedOf,
+  type AgreementRow,
+  type How,
+  type KeepCount,
+  type LadderConfig,
+  type LadderState,
+  type Rung,
+} from './intake_ladder.ts';
+import { sheetHtml, sheetPages, sheetSections } from './intake_sheet.ts';
 import { asRecord, asString } from './json_fields.ts';
 import { appendJsonl, readJsonl } from './jsonl.ts';
 import {
@@ -72,7 +95,8 @@ import {
   type RunScope,
 } from './run.ts';
 import { readAuthored } from './species.ts';
-import type { Verdict } from './verdicts.ts';
+import { OWNER, stopText } from './verdict_apply.ts';
+import { stopRule, validateVerdicts, type Verdict } from './verdicts.ts';
 
 /** The record of the intake method: the models, the rule, and the sha256 of each frozen file. */
 export const FROZEN_PATH = 'pipeline/intake/frozen.json';
@@ -550,29 +574,214 @@ function costRowOf(one: Attempt, at: string): CostRow {
 
 const usd = (value: number): string => value.toFixed(2);
 
-export interface PicksFile {
-  method: string;
-  cells: CellPicks[];
+const LADDER_PATH = ['pipeline', 'intake', 'ladder.json'];
+
+const readLadder = (root: string): LadderConfig => readJsonFile(path.join(root, ...LADDER_PATH)) as LadderConfig;
+
+const readRows = (file: string): AgreementRow[] => readJsonOr<AgreementRow[]>(file, []);
+
+/** The agreement rows of every run in the repo. */
+function allAgreements(root: string): AgreementRow[] {
+  const runs = path.join(root, 'pipeline', 'runs');
+  const names = fs.existsSync(runs) ? fs.readdirSync(runs).sort() : [];
+  return names.flatMap((name) => readRows(path.join(runs, name, 'intake', 'agreement.json')));
 }
 
-/** `intake pick`: fills the quota of each cell, and prints what is short. */
+/** `intake pick`: fills the quota of each cell, and writes the owner's review sheet. */
 export async function intakePick(rest: string[], deps: CliDeps): Promise<number> {
-  const name = positional(rest, 'intake pick <name> --out <dir>');
+  const name = positional(rest, 'intake pick <name> --out <dir> [--check full|step1] [--widen]');
   const flags = parseFlags(rest.slice(1));
-  if (flagValue(flags, 'out') === null) throw new Error('intake pick needs --out <dir>, a folder outside the repo');
+  const out = flagValue(flags, 'out');
+  if (out === null) throw new Error('intake pick needs --out <dir>, a folder outside the repo');
   const run = readIntakeRun(deps, name);
   const wait = notReady(run, 'rank') ?? rankWait(run);
   if (wait !== null) {
     console.error(`intake pick cannot start: ${wait}`);
     return 1;
   }
-  const cells = cellsOf(deps, run);
-  const file: PicksFile = { method: run.frozen.method, cells };
+  const state = ladderState(allAgreements(deps.root), readLadder(deps.root));
+  const widen = flags.widen === 'true';
+  const widened = readRows(intakeFile(run.dir, 'agreement.json')).at(-1)?.widened ?? [];
+  if (widen && widened.length === 0) {
+    console.error('the last intake check widened no species, so there is nothing to check again');
+    return 1;
+  }
+  const rung = checkRung(flags.check, state);
+  const all = cellsOf(deps, run);
+  const cells = widen ? all.filter((cell) => widened.includes(cell.target)) : all;
+  const at = isoNow(deps);
+  const file: PicksFile = {
+    method: run.frozen.method, at, rung, ladder: state.rung, widen, cells, sheet: sheetOf(name, cells, rung, widen),
+  };
   writeJson(intakeFile(run.dir, 'picks.json'), file);
   printCells(cells);
+  console.log(widen ? `widen: ${widened.join(', ')}` : `rung ${rung}: ${rung === state.rung ? state.why : `--check ${flags.check}`}`);
   console.log(`USD ${usd(run.costs.reduce((sum, one) => sum + one.usd, 0))} so far`);
   console.log(`picks in ${relative(deps.root, intakeFile(run.dir, 'picks.json'))}`);
+  await writeSheet(deps, run, file, path.join(path.resolve(deps.root, out), 'sheet'));
   return 0;
+}
+
+/** `--check` can put more photos on the sheet than the ladder asks for, and never fewer (choice 21). */
+function checkRung(check: string | undefined, state: LadderState): Rung {
+  if (check === undefined) return state.rung;
+  const rung = RUNG_NAMES[check];
+  if (rung === undefined) throw new Error(`--check takes ${Object.keys(RUNG_NAMES).join('|')}`);
+  if (rung > state.rung) {
+    throw new Error(`--check ${check} is rung ${rung}, and the ladder is on rung ${state.rung}. Only the owner can go below it, in pipeline/intake/ladder.json.`);
+  }
+  return rung;
+}
+
+/** How each photo comes onto the sheet: the drawn picks, and the reserves of each cell that has one. */
+function sheetOf(name: string, cells: CellPicks[], rung: Rung, widen: boolean): Record<string, How> {
+  const items = cells.flatMap((cell) => STEPS.flatMap((step) =>
+    cell.picks[step].map((id) => ({ id, step, thin_cell: cell.thin_cell === id }))));
+  const drawn = widen
+    ? new Map<string, How>(items.map((one) => [one.id, 'widen']))
+    : drawPicks(items, rung, seedOf(name));
+  const sheet: Record<string, How> = {};
+  for (const cell of cells) {
+    const shown = STEPS.flatMap((step) => cell.picks[step]).filter((id) => drawn.has(id));
+    for (const id of shown) sheet[id] = drawn.get(id) as How;
+    if (shown.length === 0) continue;
+    for (const id of STEPS.flatMap((step) => cell.reserves[step])) sheet[id] = 'reserve';
+  }
+  return sheet;
+}
+
+/** Writes `sheet/index.html` with the copies beside it, or `sheet/1/`, `sheet/2/`, … for a large one. */
+async function writeSheet(deps: CliDeps, run: IntakeRun, file: PicksFile, folder: string): Promise<void> {
+  fs.rmSync(folder, { recursive: true, force: true });
+  const candidates = new Map(run.pools.flatMap((pool) => pool.photos).map((one) => [one.id, one]));
+  const trees = new Map(run.pools.map((pool) => [pool.target, pool.tree ?? pool.target]));
+  const sections = sheetSections({ file, codes: run.codes, candidates, judge: run.judge, trees });
+  if (sections.length === 0) {
+    console.log('no pick to check, so there is no sheet');
+    return;
+  }
+  // The copies are in the cache, which another checkout does not have.
+  const photos = Object.keys(file.sheet).map((id) => candidates.get(id) as Candidate);
+  await makeCopies({ root: deps.root, name: run.name, photos, codes: run.codes, http: deps.http, resize: deps.resize });
+  const pages = sheetPages(sections);
+  pages.forEach((page, i) => {
+    const dir = pages.length === 1 ? folder : path.join(folder, String(i + 1));
+    fs.mkdirSync(path.join(dir, 'photos'), { recursive: true });
+    const items = page.flatMap((one) => one.items);
+    for (const { code } of items) fs.copyFileSync(appPath(deps.root, run.name, code), path.join(dir, 'photos', `${code}.jpg`));
+    const part = pages.length === 1 ? '' : `, page ${i + 1} of ${pages.length}`;
+    fs.writeFileSync(path.join(dir, 'index.html'), sheetHtml(`Photo check ${run.name}${part}`, page), 'utf8');
+    console.log(`sheet: ${path.join(dir, 'index.html')} (${items.length} photo${items.length === 1 ? '' : 's'})`);
+  });
+}
+
+/** `intake check`: turns the owner's answers into verdicts. It writes nothing on a bad file. */
+export async function intakeCheck(rest: string[], deps: CliDeps): Promise<number> {
+  const name = positional(rest, 'intake check <name> --from <file>');
+  const from = flagValues(rest, 'from');
+  if (from.length === 0) throw new Error('intake check needs --from <file>, the export of the checks collection');
+  const run = readIntakeRun(deps, name);
+  const picksPath = intakeFile(run.dir, 'picks.json');
+  if (!fs.existsSync(picksPath)) throw new Error('there is no picks.json. Run intake pick first.');
+  const file = readJsonFile(picksPath) as PicksFile;
+  const entries = from.flatMap((one) => exportOf(path.resolve(deps.root, one)));
+  const { checks, problems, open } = readChecks(entries, run.codes, file);
+  const at = isoNow(deps);
+  const verdictsPath = path.join(run.dir, 'verdicts.jsonl');
+  if (problems.length > 0) {
+    for (const one of problems) console.error(one);
+    console.error('nothing written');
+    return 1;
+  }
+  const result = checkResult({ ...run, run: name, parts: run.scope.channels, file, checks, at });
+  const all = [...run.verdicts, ...result.rows];
+  const candidates = readJsonl<Candidate>(path.join(run.dir, 'candidates.jsonl'));
+  const errors = validateVerdicts(all, candidates, run.scope.channels);
+  if (errors.length > 0) {
+    for (const one of errors) console.error(one);
+    console.error('nothing written');
+    return 1;
+  }
+  if (stopRule(all).fired) {
+    console.error(`${stopText(all)}. Nothing written. The owner decides the escalated photos with photos verdict, or changes the source list.`);
+    return 1;
+  }
+
+  if (result.rows.length > 0) appendJsonl(verdictsPath, result.rows);
+  recordAgreement(intakeFile(run.dir, 'agreement.json'), result.agreement);
+
+  for (const cell of result.cells) {
+    const text = STEPS.map((step) => `step ${step} ${cell.kept[step]}/${cell.slots[step]}`).join(', ');
+    const short = STEPS.reduce((sum, step) => sum + Math.max(0, cell.slots[step] - cell.kept[step]), 0);
+    console.log(`${cell.cell}: ${text}${short > 0 ? `; ${short} short` : ''}`);
+  }
+  if (open.length > 0) console.log(`reserves with no answer: ${open.map((id) => run.codes[id]).join(', ')}`);
+  const count = (kind: string, by: string): number =>
+    result.rows.filter((one) => one.verdict === kind && one.checked_by === by).length;
+  console.log(
+    `${result.rows.length} rows added: owner ${count('approve', OWNER)} approved, ${count('reject', OWNER)} dropped; code ${count('approve', INTAKE)} approved, ${count('reject', INTAKE)} rejected, ${count('escalate', INTAKE)} escalated`,
+  );
+  console.log(stopText(all));
+  console.log(result.widened.length > 0
+    ? `widened: ${result.widened.join(', ')}. Run intake pick --widen, or leave their unchecked picks out.`
+    : 'no species widened');
+  return 0;
+}
+
+/** An export is one JSON file, or a folder with one `<code>.json` for each answer. */
+function exportOf(file: string): [string, unknown][] {
+  if (!fs.existsSync(file)) throw new Error(`${file} does not exist`);
+  if (!fs.statSync(file).isDirectory()) return exportEntries(readJsonFile(file));
+  return fs.readdirSync(file).filter((one) => one.endsWith('.json')).sort()
+    .map((one) => [path.basename(one, '.json'), readJsonFile(path.join(file, one))]);
+}
+
+/** One row for each sheet. A second check of the same sheet replaces its row. */
+function recordAgreement(file: string, row: AgreementRow): void {
+  const rows = readRows(file);
+  const at = rows.findIndex((one) => one.sheet === row.sheet);
+  if (at === -1) rows.push(row);
+  else rows[at] = { ...row, at: rows[at].at };
+  writeJson(file, rows);
+}
+
+const percent = (value: number): string => `${(100 * value).toFixed(1)}%`;
+
+/** `intake agreement`: the owner's keep share over the last runs, and the rung that it gives. */
+export async function intakeAgreement(_rest: string[], deps: CliDeps): Promise<number> {
+  const rows = allAgreements(deps.root);
+  const state = ladderState(rows, readLadder(deps.root));
+  console.log(`runs in the window: ${state.runs.length === 0 ? 'none' : state.runs.join(', ')}`);
+  for (const stratum of STRATA) {
+    const one = state.strata[stratum];
+    const label = stratum === 'step1' ? 'step 1 picks' : 'other picks';
+    console.log(one.share === null
+      ? `${label}: no checks`
+      : `${label}: ${one.kept} of ${one.checked} kept (${percent(one.share)}), lower bound ${percent(one.lower)}, ${one.since_down} checks since the last move down`);
+  }
+  console.log(`rung ${state.rung}: ${state.why}`);
+  if (state.observe) {
+    const code = codeReader(deps.root);
+    for (const one of observeReport(rows)) {
+      const list = (ids: string[]): string => (ids.length === 0 ? '' : ` (${ids.map((id) => code(one.run, id)).join(', ')})`);
+      console.log(`observe ${one.run}, rung ${one.rung}: ${one.left_out.length} of ${one.picks} picks left out${list(one.left_out)}, ${one.dropped.length} of them dropped by the owner${list(one.dropped)}`);
+    }
+  }
+  const { agrees, differs } = haikuSplit(rows);
+  const text = ({ checked, kept }: KeepCount): string => (checked === 0 ? 'no checks' : `${kept} of ${checked} kept (${percent(kept / checked)})`);
+  console.log(`Haiku agrees: ${text(agrees)}`);
+  console.log(`Haiku differs: ${text(differs)}`);
+  return 0;
+}
+
+/** The photo code of a candidate, from the codes of its run. */
+function codeReader(root: string): (run: string, id: string) => string {
+  const cache = new Map<string, Record<string, string>>();
+  return (run, id) => {
+    const codes = cache.get(run) ?? readJsonOr<Record<string, string>>(intakeFile(runDir(root, run), 'codes.json'), {});
+    cache.set(run, codes);
+    return codes[id] ?? id;
+  };
 }
 
 function rankWait(run: IntakeRun): string | null {

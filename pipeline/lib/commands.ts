@@ -71,7 +71,14 @@ import {
   asString,
   parseJson as parseJsonBody,
 } from './json_fields.ts';
-import { intakeCollect, intakeFrozen, intakeJobs, intakePick } from './intake_commands.ts';
+import {
+  intakeAgreement,
+  intakeCheck,
+  intakeCollect,
+  intakeFrozen,
+  intakeJobs,
+  intakePick,
+} from './intake_commands.ts';
 import type { Compose } from './intake_images.ts';
 import { appendJsonl, readJsonl } from './jsonl.ts';
 import { licenseAllowedAt } from './licenses.ts';
@@ -257,7 +264,9 @@ const USAGE = `usage: node pipeline/cli.ts <command> [flags]
   intake frozen --base <ref>
   intake jobs <name> --pass reject|judge|rank --out <dir> [--powo <dir>] [--retry]
   intake collect <name> --pass reject|judge|rank --run <id> [--run <id> ...]
-  intake pick <name> --out <dir>
+  intake pick <name> --out <dir> [--check full|step1] [--widen]
+  intake agreement
+  intake check <name> --from <file> [--from <file> ...]
 
 A flag name is kebab-case. A csv value splits on commas and each part is trimmed.
 --base names the ref that the append-only check and intake frozen read, and defaults to main.
@@ -1022,6 +1031,8 @@ const COMMANDS: Record<string, Handler> = {
   'intake jobs': intakeJobs,
   'intake collect': intakeCollect,
   'intake pick': intakePick,
+  'intake agreement': intakeAgreement,
+  'intake check': intakeCheck,
 };
 
 interface FetchContext {

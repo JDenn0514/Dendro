@@ -8,6 +8,7 @@ import type { Candidate } from '../lib/candidates.ts';
 import type { CliDeps } from '../lib/commands.ts';
 import type { Http } from '../lib/http.ts';
 import type { Answer, AnswerRow, Answers, Job, Pass } from '../lib/intake.ts';
+import type { LadderConfig } from '../lib/intake_ladder.ts';
 import { writeJsonl } from '../lib/jsonl.ts';
 import { newScope, runDir, writeRun } from '../lib/run.ts';
 import { memoryStorage } from '../lib/storage.ts';
@@ -36,6 +37,7 @@ export function setupIntake(t: TestContext, species: string[], candidates: Candi
   const ids = Object.fromEntries(Object.entries(NAMES).map(([symbol, scientific], id) => [symbol, { id, scientific }]));
   fs.writeFileSync(path.join(root, 'pipeline', 'data', 'plants_ids.json'), JSON.stringify(ids));
 
+  setLadder(root, {});
   const { out, err } = captureConsole(t);
   const exec = fakeExec();
   const fetched: string[] = [];
@@ -71,10 +73,20 @@ export function setupIntake(t: TestContext, species: string[], candidates: Candi
   return { root, dir, deps, exec, out, err, fetched, projectsDir, outDir: path.join(root, 'out') };
 }
 
+/** The committed ladder.json, with the owner's values of a test. */
+export function setLadder(root: string, over: Partial<LadderConfig>): void {
+  const file = path.join('pipeline', 'intake', 'ladder.json');
+  const config = JSON.parse(fs.readFileSync(path.join(REPO, file), 'utf8')) as LadderConfig;
+  fs.writeFileSync(path.join(root, file), JSON.stringify({ ...config, ...over }));
+}
+
 export type Harness = ReturnType<typeof setupIntake>;
 
 /** Writes the answers of a pass as `intake collect` stores them. */
 export function writeAnswers(h: Harness, reject: Answers, judge: Answers): void {
+  const codes = Object.keys(reject).map((id, i) => [id, `c${String(i + 1).padStart(4, '0')}`]);
+  fs.mkdirSync(path.join(h.dir, 'intake'), { recursive: true });
+  fs.writeFileSync(path.join(h.dir, 'intake', 'codes.json'), JSON.stringify(Object.fromEntries(codes)));
   const rows = (pass: 'reject' | 'judge', answers: Answers): AnswerRow[] =>
     Object.entries(answers).map(([id, one]) => ({
       candidate_id: id,

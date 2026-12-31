@@ -152,7 +152,7 @@ export function identityMatches(sourceSpecies: string | null, names: string[]): 
 }
 
 /** The last row for a candidate id wins. Insertion order is first appearance. */
-function lastByCandidate(verdicts: Verdict[]): Map<string, Verdict> {
+export function lastVerdictOf(verdicts: Verdict[]): Map<string, Verdict> {
   const last = new Map<string, Verdict>();
   for (const row of verdicts) last.set(row.candidate_id, row);
   return last;
@@ -164,7 +164,7 @@ export function pendingCandidates(candidates: Candidate[], verdicts: Verdict[]):
 }
 
 export function stopRule(verdicts: Verdict[]): { fired: boolean; judged: number; escalated: number } {
-  const last = lastByCandidate(verdicts);
+  const last = lastVerdictOf(verdicts);
   const judged = last.size;
   let escalated = 0;
   for (const row of last.values()) {
@@ -197,7 +197,7 @@ export function decisionsToVerdicts(decisions: Record<string, Decision>, at: str
 }
 
 export function approvedVerdicts(verdicts: Verdict[]): Verdict[] {
-  return [...lastByCandidate(verdicts).values()].filter((row) => row.verdict === 'approve');
+  return [...lastVerdictOf(verdicts).values()].filter((row) => row.verdict === 'approve');
 }
 
 /** Approved images per target, then per channel. The caps read one target's row. */

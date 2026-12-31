@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { runCommand } from '../lib/commands.ts';
 import type { Answer, AnswerRow, CostRow, RankRow } from '../lib/intake.ts';
-import type { PicksFile } from '../lib/intake_commands.ts';
+import type { PicksFile } from '../lib/intake_check.ts';
 import { readJsonl, writeJsonl } from '../lib/jsonl.ts';
 import { readRun, writeRun } from '../lib/run.ts';
 import { changes } from './helpers.ts';
