@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ROOT, EVAL } from './lib/paths.mjs';
+import { EVAL } from './lib/paths.mjs';
 import { readJson, writeJson } from './lib/data.mjs';
 import { SCHEMAS } from './lib/schemas.mjs';
 import { extractChecks, briefJudge, briefRank, promptJudge, promptCheck, promptRank } from './lib/prompts.mjs';
@@ -147,9 +147,10 @@ export function renderScript(name, jobs) {
 }
 
 // Stops before it writes when frozen.json exists and a brief would change: the frozen briefs are a closed
-// record (intake pipeline plan, choice 2), and the photo-check skill that they came from can change.
+// record (intake pipeline plan, choice 2). They came from the photo-check skill of that time, which is kept as
+// briefs/photo-check-skill.md, because the live skill has a new flow.
 export function writeBriefs(evalDir = EVAL, skill = null) {
-  const text = skill ?? fs.readFileSync(path.join(ROOT, '.claude', 'skills', 'photo-check', 'SKILL.md'), 'utf8');
+  const text = skill ?? fs.readFileSync(path.join(EVAL, 'briefs', 'photo-check-skill.md'), 'utf8');
   const file = name => path.join(evalDir, 'briefs', `${name}.md`);
   const frozen = fs.existsSync(path.join(evalDir, 'frozen.json'));
   const stop = why => { throw new Error(`frozen.json exists, and ${why}. The briefs stay as they are.`); };

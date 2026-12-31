@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { ROOT } from '../lib/paths.mjs';
+import { EVAL, ROOT } from '../lib/paths.mjs';
 import { extractChecks, briefJudge, briefRank, promptJudge, promptCheck, promptRank, DEPTH_TEXT } from '../lib/prompts.mjs';
 import { KEY_FEATURES, OTHER_FEATURES } from '../lib/step.mjs';
 import { REJECT_CODES, CAUSES } from '../lib/schemas.mjs';
 
-const SKILL = fs.readFileSync(path.join(ROOT, '.claude', 'skills', 'photo-check', 'SKILL.md'), 'utf8');
+// The skill text that the frozen briefs came from. The live skill has a new flow and no checks of its own.
+const SKILL = fs.readFileSync(path.join(EVAL, 'briefs', 'photo-check-skill.md'), 'utf8');
 const checks = extractChecks(SKILL);
 const V1 = briefJudge(checks, 'V1'), V2 = briefJudge(checks, 'V2'), RANK = briefRank();
 

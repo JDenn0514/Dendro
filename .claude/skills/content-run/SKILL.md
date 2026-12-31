@@ -12,15 +12,8 @@ Every CLI command reads what earlier steps wrote and skips finished work, so a s
 run resumes with the same command. Every command takes `--refresh`, which bypasses the
 disk cache for that command.
 
-**The first version is leaf only.** The owner ruled on 2026-09-30 that the app teaches
-leaves only (`docs/decisions/2026-09-30-leaf-only-v1.md`). Every new run takes
-`--channels leaf`, so it collects, judges, and publishes leaf photos only. A concept run
-takes `leaf/<key>` values only. Do not retire a published bark or fruit row: it stays in
-the manifest, the app hides it, and a later version shows it again. A run on another
-channel needs the owner's go first.
-
 **The CLI commits. You do not.** The CLI commits at the end of `species list`,
-`photos fetch`, `build`, `report`, `run pr`, and `run finish`. Each commit stages only the
+`photos fetch`, `intake collect`, `build`, `report`, `run pr`, and `run finish`. Each commit stages only the
 run's paths: `pipeline/runs/<name>/`, `content/`, `content_src/`, and `pipeline/data/`. So
 the commit also carries the verdict rows and the files you edited under those paths since
 the last commit. A file outside those paths stays out. Do not run `git commit` yourself.
@@ -37,8 +30,11 @@ again just before its commit. Do not switch the branch of a checkout that a run 
 | `pipeline/runs/<name>/run.json` | `run init`, then `species list` and `photos fetch` |
 | `pipeline/runs/<name>/look_for.json` | the `species-draft` skill |
 | `pipeline/runs/<name>/candidates.jsonl` | `photos fetch`, `photos add` |
-| `pipeline/runs/<name>/staged/<target>.jsonl` | `photos stage` (git-ignored) |
-| `pipeline/runs/<name>/verdicts.jsonl` | `photos apply`, `photos verdict`, `run finish` |
+| `pipeline/runs/<name>/intake/codes.json` | `intake jobs` |
+| `pipeline/runs/<name>/intake/answers.jsonl`, `ranks.jsonl`, `costs.jsonl` | `intake collect` |
+| `pipeline/runs/<name>/intake/picks.json` | `intake pick` |
+| `pipeline/runs/<name>/intake/agreement.json` | `intake check` |
+| `pipeline/runs/<name>/verdicts.jsonl` | `intake check`, `photos verdict`, `run finish` |
 | `pipeline/runs/<name>/build.json` | `build` |
 | `pipeline/runs/<name>/decisions.json` | the owner, by hand |
 | `pipeline/runs/<name>/report.md` | `report` |
@@ -48,11 +44,10 @@ again just before its commit. Do not switch the branch of a checkout that a run 
 - [ ] **Step 1: Init the run (script)**
 
 ```bash
-node pipeline/cli.ts run init <name> --bucket <b> --states <csv> --genera <csv> --include <csv> --channels leaf
+node pipeline/cli.ts run init <name> --bucket <b> --states <csv> --genera <csv> --include <csv> --channels leaf,bark,fruit
 ```
 
-Give `--channels leaf`. The first version is leaf only (see the paragraph at the top).
-This creates the branch `content/<name>` from `main` and writes
+The photo intake judges leaf, bark, and fruit, and refuses a run on any other channel. This creates the branch `content/<name>` from `main` and writes
 `pipeline/runs/<name>/run.json`. It prints `run <name> created on branch content/<name>`.
 When the run already exists it prints `run <name> already exists` and changes nothing.
 
@@ -110,11 +105,10 @@ The last line gives the appended rows per source, in fetch order, for example
 
 - [ ] **Step 5: Approve the photos (agent)**
 
-Run the `photo-check` skill. It judges each candidate that has no verdict, stages each
-verdict with `node pipeline/cli.ts photos stage …`, and applies each batch with
-`node pipeline/cli.ts photos apply <name>`. It stops on a target when each channel of that
-target has 6 approved photos, and the other candidates of that target stay unjudged. The
-stop rule applies. When that skill stops, the run stops with it.
+Run the `photo-check` skill, all of its steps: the reject, judge, and rank passes, the picks,
+the review sheet, and the check. The owner checks the picks on the sheet before the build, so
+this step waits for them. A cell that is short after the check stays short until step 7. When
+that skill stops, the run stops with it.
 
 - [ ] **Step 6: Build (script, commits)**
 
@@ -151,17 +145,21 @@ Run `node pipeline/cli.ts photos audit <name>` to list any candidate under the c
 
 - [ ] **Step 7: Hunt for the thin channels (agent)**
 
-Read the gap list in `build.json` under `gaps`. Each row names a species or a concept, a
-channel, and the count of approved images.
+Read the gap list in `build.json` under `gaps`. Each row is one difficulty step of one cell that
+is below its quota: the species or the concept, the channel, the step, the count, and the quota.
+`seasons` and `views` count the usual-look photos that the cell has, so look first for the
+season and the view that are missing.
 
 `photos fetch` already reads six sources: Bioimages, the Lady Bird Johnson Wildflower
 Center (wildflower.org), Trees and Shrubs Online, Wikimedia Commons, iNaturalist, and USDA
-PLANTS. For each thin pair, do a targeted search: a search for that one species and
-channel only. Use these tools, in this order, and stop when the pair has 4 approved images:
+PLANTS. For each cell with a gap, do a targeted search: a search for that one species and
+channel only. Use these tools, in this order. Stop when the cell fills its quota, or when the
+tools give no more photos. Only a new photo check shows whether a photo fills a slot:
 
 1. **The harvester.** `pipeline/scripts/harvest.cjs` looks for one channel of a species on
    Bioimages and Trees and Shrubs Online, past the rows that the fetch took. Write the gap
-   rows to a JSON file in the session scratchpad, one object per row:
+   rows to a JSON file in the session scratchpad, one object per cell, with the approved photos
+   of all its difficulty steps:
    `{ "symbol": "<target>", "sci": "<scientific name>", "channel": "<channel>", "approved": <count> }`.
    Then run:
 
@@ -314,7 +312,7 @@ node pipeline/cli.ts run init <name> --concepts <csv>
 
 - Each `--concepts` value is qualified: `<channel>/<key>`, such as `leaf/simple_lobed`. A
   value with no `/` fails. A key that is not in `content/concepts.json` fails and the
-  message names it. In the first version every value starts with `leaf/`.
+  message names it. A value starts with `leaf/`, `bark/`, or `fruit/`.
 - The run's channels are the distinct channel prefixes of those keys, so the command
   derives them and **`--channels` is an error on a concept run**.
 
@@ -332,10 +330,20 @@ through its exemplars.
   builds the new content set in memory, validates it, runs the append-only check, then
   removes the object, writes `content/`, and commits. Two rows that share the hash both
   retire. Run it only when the owner asks.
+- `node pipeline/cli.ts images retire --from <file>` takes many images down in one commit. The
+  file is a JSON list of `{ "hash", "reason" }`. It refuses to retire every photo of a species
+  unless `--allow-species <SYMBOL>` names it. Run it only when the owner asks, and give
+  `--allow-species` only for a species that the owner named.
+- `node pipeline/cli.ts images fields --from <file>` sets the photo fields of published rows
+  from an audit of the owner. The file is a JSON list with one object per hash: `hash`, and the
+  nine photo fields (`step`, `usual_look`, `season`, `growth_stage`, `photo_features`, `side`,
+  `scale`, `not_for`, `rules`). It keeps `difficulty` in line with `step`. Run it only when the
+  owner asks.
 - `node pipeline/cli.ts images difficulty <hash> --set hard` holds one image back from
   the app. `--clear` brings it back. `build` already sets `difficulty: "hard"` on each new
-  row whose approve has the `hard` tag, so use this command only for a row already in the
-  manifest. `build` never changes the difficulty of a row already in the manifest. The file stays in the bucket. It validates, runs the
+  row at difficulty step 3, so use this command only for a row already in the
+  manifest. A row that has a `step` takes `hard` at step 3 only, and the validator refuses any
+  other mix: change such a row with `images fields`. `build` never changes the difficulty of a row already in the manifest. The file stays in the bucket. It validates, runs the
   append-only check, writes `content/`, and commits. Two rows that share the hash both
   change. A hard photo does not count toward its channel in the build report of the run
   that approved it, so that run's report shows the gap when the run is built again.
@@ -344,7 +352,7 @@ through its exemplars.
 - `node pipeline/cli.ts species retire <SYMBOL> --reason "<text>"` retires one species. The
   record stays in `content/species.json` with `retired: true` and the reason. Run it only
   when the owner asks.
-- `images retire`, `images difficulty`, and `species retire` commit only on a `content/`
+- `images retire`, `images fields`, `images difficulty`, and `species retire` commit only on a `content/`
   branch, and they commit only `content/species.json` and `content/images/manifest.json`.
   On `main` or on a detached HEAD they stop and write nothing.
 - `node pipeline/cli.ts ids check --base <ref>` reports whether the content set keeps every
@@ -357,8 +365,9 @@ through its exemplars.
 
 - It does not commit. The CLI commits.
 - It does not append to `candidates.jsonl` or `verdicts.jsonl`. `photos add`,
-  `photos apply`, and `photos verdict` do that.
+  `intake check`, and `photos verdict` do that.
 - It does not write `decisions.json` for the owner at step 10.
 - It does not restart a run that the stop rule stopped. The owner changes the source list
   or the threshold first.
-- It does not edit `content/concepts.json` or `content/units.json`. A person authors those.
+- It does not edit `content/concepts.json`, `content/units.json`, or
+  `pipeline/intake/ladder.json`. A person authors those.

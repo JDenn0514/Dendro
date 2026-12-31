@@ -345,6 +345,16 @@ test('a reject that the code wrote is not a drop of the owner, and an escalated 
   assert.deepEqual(cell.picks[1], [ids[0]]);
 });
 
+test('a photo that a person escalated by hand is not picked until the owner decides', () => {
+  const { pools, ids, answers } = leaves([1, 1]);
+  const row = verdict(ids[0], { verdict: 'escalate', case: 'license', checked_by: 'photo_check_agent' });
+  const [cell] = pick(pools, answers, answers, { decided: decidedOf([row]), parts: ['leaf'] });
+  assert.deepEqual(cell.picks[1], [ids[1]]);
+  const owner = verdict(ids[0], { photo: photoFields({ step: 1 }) });
+  const [after] = pick(pools, answers, answers, { decided: decidedOf([row, owner]), parts: ['leaf'] });
+  assert.deepEqual(after.approved[1], [ids[0]]);
+});
+
 // ---- The cost.
 
 test('estimate: 208 photos in 3 species give 12 Haiku agents and USD 0.26', () => {

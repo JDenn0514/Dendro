@@ -254,7 +254,7 @@ export function judgeEscalation(answer: Answer | undefined): 'mismatch' | 'quali
 }
 
 export interface Decided {
-  /** Rejected by a person, or by hand. These photos never come back. */
+  /** Rejected by a person or by hand, or escalated by hand until the owner decides. No pick takes them. */
   drops: Set<string>;
   /** Approved photos. Each one holds its slot, at the difficulty step of its approve. */
   approved: Map<string, { part: string; step: Step | null }>;
@@ -268,7 +268,7 @@ export function decidedOf(verdicts: Verdict[]): Decided {
   const last = new Map(verdicts.map((one) => [one.candidate_id, one]));
   const decided: Decided = { drops: new Set(), approved: new Map() };
   for (const [id, one] of last) {
-    if (one.verdict === 'reject' && one.checked_by !== INTAKE) decided.drops.add(id);
+    if (one.verdict !== 'approve' && one.checked_by !== INTAKE) decided.drops.add(id);
     if (one.verdict === 'approve' && one.channel !== null) {
       decided.approved.set(id, { part: one.channel, step: one.photo?.step ?? null });
     }
