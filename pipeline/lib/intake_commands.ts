@@ -332,7 +332,7 @@ export const MAX_ATTEMPTS = 3;
 /**
  * The jobs of a pass whose last attempt is void, with every void attempt of each. A job is closed,
  * and does not run again, when a person gave a verdict on one of its photos by hand. A rank job is
- * also closed when its cell has nothing left to rank, or a later job ranked it. An approve does not
+ * also closed when its cell has nothing left to rank, or a later job of the cell ran. An approve does not
  * close a rank job, because an approved photo stays in the ranking. A new job then takes the photos
  * that are left.
  */
@@ -345,7 +345,7 @@ function voidJobs(run: IntakeRun, costs: CostRow[], pass: Pass): { open: Map<str
     if (pass !== 'rank') return row.candidate_ids.some((id) => isRuled(run, id));
     const cell = cells.find((one) => isRankOf(label, one));
     if (cell === undefined || row.candidate_ids.some((id) => run.decided.drops.has(id))) return true;
-    return costs.slice(costs.indexOf(row)).some((one) => one.counted && isRankOf(one.job, cell));
+    return costs.slice(costs.indexOf(row) + 1).some((one) => isRankOf(one.job, cell));
   };
   for (const [label, row] of last) {
     if (row.counted) continue;

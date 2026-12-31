@@ -254,6 +254,33 @@ test('a photo rejected by hand closes its void job, and the other photos go in a
   assert.equal(await jobs(h, 'judge'), 0, h.err.join(' | '));
 });
 
+test('a verdict by hand closes a void rank job, and an approve does not open it again', async (t) => {
+  const h = setup(t);
+  for (const [pass, id] of [['reject', 'wf_1'], ['judge', 'wf_2']] as const) {
+    await jobs(h, pass);
+    playWorkflow(h, pass, id, good);
+    assert.equal(await collect(h, pass, id), 0, h.err.join(' | '));
+  }
+  const rule = (...more: string[]): Promise<number> =>
+    runCommand(['photos', 'verdict', 'demo', '--candidate', LEAVES[0].id, '--note', 'By hand.', ...more], h.deps);
+  const voidRun = async (id: string, label: string): Promise<void> => {
+    assert.deepEqual(jobsIn(h, 'rank').map((job) => job.label), [label]);
+    playWorkflow(h, 'rank', id, good, { [label]: { tools: ['Bash'] } });
+    assert.equal(await collect(h, 'rank', id), 0, h.err.join(' | '));
+  };
+  assert.equal(await jobs(h, 'rank'), 0, h.err.join(' | '));
+  const [{ label }] = jobsIn(h, 'rank');
+  await voidRun('wf_3', label);
+  assert.equal(await jobs(h, 'rank'), 1, 'an open void job needs --retry');
+
+  assert.equal(await rule('--verdict', 'reject'), 0, h.err.join(' | '));
+  assert.equal(await jobs(h, 'rank'), 0, h.err.join(' | '));
+  await voidRun('wf_4', `${label}:r2`);
+  assert.equal(await rule('--verdict', 'approve', '--channel', 'leaf'), 0, h.err.join(' | '));
+  assert.equal(await jobs(h, 'rank', '--retry'), 0, h.err.join(' | '));
+  assert.deepEqual(jobsIn(h, 'rank').map((job) => job.label), [`${label}:r2`]);
+});
+
 test('a download that fails leaves the codes that the finished copies have', async (t) => {
   const h = setup(t);
   const { getBytes } = h.deps.http;
