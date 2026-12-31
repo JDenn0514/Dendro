@@ -61,6 +61,8 @@ function setup(t: TestContext, routes: Map<string, Uint8Array> = new Map()) {
     storage: memoryStorage(),
     resize: async (bytes) => bytes,
     chroma: chromaOf,
+    compose: async () => {},
+    projectsDir: '',
     validate: validateContent,
     cdnBase: CDN_BASE,
     now: () => new Date(NOW),

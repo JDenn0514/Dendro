@@ -25,7 +25,7 @@ Rules:
 
 - `app/logic/content.js` is the one content validator. The pipeline imports from `app/`. `app/` never imports from `pipeline/`.
 - Change `content/species.json`, `content/images/manifest.json`, and the `.jsonl` files of a run only through the CLI.
-- A person authors `content/concepts.json`, `content/units.json`, and `content/features.json`. Agents do not change them.
+- A person authors `content/concepts.json`, `content/units.json`, `content/features.json`, and `pipeline/intake/ladder.json`. Agents do not change them.
 - IDs are append-only. Retire a published ID. Never delete it. `ids check --base origin/main` enforces this in CI.
 - A species retires only on purpose: through `species retire`, or when all of its manifest rows are retired.
 - The `source` of a manifest row is a display name that the credit prints word for word. A new value needs an entry in `app/logic/sources.js`.

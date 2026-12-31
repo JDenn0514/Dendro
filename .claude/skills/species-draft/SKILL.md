@@ -111,15 +111,15 @@ shallowly lobed". Then the photos decide:
 
 Record the other leaf forms of the species as variants, in your report to the owner only.
 
-- Do not write a variant in the `leaf` look-for line. The `photo-check` skill approves a
-  photo that shows the look-for traits, so a variant there lets in a photo of the wrong
+- Do not write a variant in the `leaf` look-for line. The session compares the
+  picks with this line in `photo-check`, so a variant there hides a photo of the wrong
   bucket. The line names the typical mature leaf only.
 - The species file has no field for variants. Do not add one.
 
 ## The look-for lines
 
-The `photo-check` skill reads these lines. It judges whether a photo shows the traits they
-name. The file holds one entry per species symbol:
+The session reads these lines in the `photo-check` skill, and compares the picks with the traits
+that they name. The judges of the photo intake do not see them. The file holds one entry per species symbol:
 
 ```json
 {

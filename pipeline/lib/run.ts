@@ -23,14 +23,19 @@ export interface RunScope {
   mono_dropped: number;
   /** One message per listing this run cut short at a page cap. */
   capped: string[];
+  /** The photo intake method. A run from before the intake has none, and keeps its old flow. */
+  intake?: string;
 }
+
+/** The one intake method. `pipeline/intake/frozen.json` is its record. */
+export const INTAKE_METHOD = 'sonnet-fr';
 
 export type Exec = (command: string, args: string[]) => { code: number; out: string };
 
 const CO_AUTHOR = 'Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>';
 
 /** The flags that take no value. Every other flag needs one. */
-export const BOOLEAN_FLAGS: string[] = ['refresh', 'manifest', 'clear', 'replace'];
+export const BOOLEAN_FLAGS: string[] = ['refresh', 'manifest', 'clear', 'replace', 'retry', 'widen'];
 
 const LIST_FIELDS: string[] = [
   'concepts',
@@ -80,6 +85,14 @@ export function parseFlags(argv: string[]): Record<string, string> {
     i += 1;
   }
   return flags;
+}
+
+/** Every value of a flag that can come more than once, such as `--run a --run b`. */
+export function flagValues(argv: string[], key: string): string[] {
+  return argv.flatMap((token, i) => {
+    const next = argv[i + 1];
+    return token === `--${key}` && next !== undefined && !next.startsWith('--') ? [next] : [];
+  });
 }
 
 /** The caller passes `createdAt`, so this function stays pure. */
@@ -139,6 +152,7 @@ export function newScope(
     fetch_failures: 0,
     mono_dropped: 0,
     capped: [],
+    intake: INTAKE_METHOD,
   };
 }
 
@@ -159,6 +173,9 @@ export function validateScope(raw: unknown): string[] {
   if (asString(scope.created_at) === null) errors.push('created_at is not a string.');
   if (asNumber(scope.fetch_failures) === null) errors.push('fetch_failures is not a number.');
   if (asNumber(scope.mono_dropped) === null) errors.push('mono_dropped is not a number.');
+  if (scope.intake !== undefined && scope.intake !== INTAKE_METHOD) {
+    errors.push(`intake is not ${INTAKE_METHOD}.`);
+  }
   for (const field of LIST_FIELDS) {
     if (!isStringList(scope[field])) errors.push(`${field} is not an array of strings.`);
   }

@@ -611,9 +611,11 @@ Every network call goes through `http.ts`.
   that address to reach a person who can answer. A real address must be set before the
   first public run. A placeholder will not do.
 - **429.** Sleep for `Retry-After`, or 30 seconds when the header is absent, then retry.
+  When `Retry-After` is more than 60 seconds, record the failure, print one line, and skip
+  each request to that host until the time has passed.
 - **5xx and network errors.** Retry three times with doubling waits (2, 4, 8 seconds).
   Then record the failure on the candidate or species row and continue. The report lists
-  failures.
+  failures. Two requests in a row with no connection skip the host for 10 minutes.
 - **404.** Record once. Do not retry.
 - **Cache.** Every response is written under `pipeline/cache/<host>/<url hash>` with the
   fetch time. Lifetimes: 30 days for PLANTS and FNA, 7 days for iNat and Commons

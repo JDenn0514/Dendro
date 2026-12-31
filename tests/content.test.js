@@ -4,7 +4,8 @@ import { loadFixture } from './helpers/fixture.js';
 import {
   CDN_BASE, imageUrl, deriveChannels, cardId, photoPool, deriveCards,
   unitMembers, unitCards, validateContent, loadContent,
-  channelLabel, conceptFor, unitFor, varietyCardChannels, inPlay, DIFFICULTIES
+  channelLabel, conceptFor, unitFor, varietyCardChannels, inPlay, DIFFICULTIES,
+  PHOTO_FIELDS, photoFieldErrors
 } from '../app/logic/content.js';
 
 test('the channel list derives from concepts.json', () => {
@@ -564,4 +565,59 @@ test('an empty channel list is an error', () => {
   assert.deepEqual(result.errors, [
     { file: 'concepts.json', message: 'the list of active channels is empty' }
   ]);
+});
+
+// Each photo field: values that pass and values that fail, on the part named.
+const FIELD_CASES = [
+  ['step', 'leaf', [1, 2, 3], [0, 4, '1', null]],
+  ['usual_look', 'leaf', [true, false], ['yes', null]],
+  ['season', 'bark', ['any', 'winter'], ['fall', null]],
+  ['growth_stage', 'leaf', ['autumn', null], ['ripe', '']],
+  ['growth_stage', 'bark', ['old'], ['autumn']],
+  ['growth_stage', 'fruit', ['after_seed_fall'], ['mature']],
+  ['photo_features', 'leaf', [['shape', 'arrangement'], []], [['pattern'], ['shape', 'shape'], 'shape', ['Shape']]],
+  ['photo_features', 'fruit', [['kind', 'two_heads']], [['margin'], [3]]],
+  ['side', 'leaf', ['upper', 'under', 'both', null], ['lower']],
+  ['side', 'bark', [null], ['upper']],
+  ['scale', 'fruit', ['hand', 'none'], ['finger', null]],
+  ['not_for', 'leaf', [['subgroup', 'edge'], []], [['Edge'], ['edge', 'edge'], [''], 'edge']],
+  ['rules', 'leaf', ['2026-10'], ['2026-09', 1]],
+];
+
+for (const [field, channel, good, bad] of FIELD_CASES) {
+  test(`photoFieldErrors checks ${field} on a ${channel} photo`, () => {
+    for (const value of good) {
+      assert.deepEqual(photoFieldErrors({ channel, [field]: value }), [], JSON.stringify(value));
+    }
+    for (const value of bad) {
+      const errors = photoFieldErrors({ channel, [field]: value });
+      assert.equal(errors.length, 1, JSON.stringify(value));
+      assert.ok(errors[0].startsWith(field), errors[0]);
+    }
+  });
+}
+
+test('every photo field has a case above', () => {
+  assert.deepEqual([...new Set(FIELD_CASES.map(([field]) => field))], Object.keys(PHOTO_FIELDS));
+});
+
+function withRow(fields) {
+  const raw = badContent({});
+  Object.assign(raw.manifest[0], fields);
+  // A hard row hides the photo, so an edge keeps the species valid.
+  raw.confusion.push({ a: 'QUGA', b: 'QUGA', channel: 'leaf', a_not_b: 'x', b_not_a: 'x', ref: 'x' });
+  return raw;
+}
+
+test('a bad photo field on a manifest row fails validation', () => {
+  assert.match(messages(withRow({ season: 'fall' })), /the QUGA leaf row has a bad photo field: season "fall"/);
+});
+
+test('difficulty hard goes with step 3, and with no other step', () => {
+  assert.equal(messages(withRow({})), '');
+  assert.equal(messages(withRow({ difficulty: 'hard' })), '');
+  assert.equal(messages(withRow({ step: 3, difficulty: 'hard' })), '');
+  assert.equal(messages(withRow({ step: 2 })), '');
+  assert.match(messages(withRow({ step: 3 })), /the QUGA leaf row has step 3 and no difficulty hard/);
+  assert.match(messages(withRow({ step: 1, difficulty: 'hard' })), /has step 1 and difficulty hard/);
 });

@@ -1,5 +1,7 @@
 // Loads, validates, and indexes content. Pure: no DOM, no fetch, no storage.
 
+import { KEY_FEATURES, OTHER_FEATURES } from './step.js';
+
 const LEVEL_KIND = { 1: 'concept', 2: 'group', 3: 'species', 4: 'variety' };
 
 // A unit holds this many cards. Outside the band, validation warns.
@@ -31,6 +33,84 @@ export function cardId(kind, channel, key) {
 // The one difficulty a manifest row can carry. A row with no field is a
 // normal photo.
 export const DIFFICULTIES = ['hard'];
+
+// The photo fields of a row that came through the photo intake, in the order
+// that the pipeline writes them. The value lists are those of the judge schema
+// (pipeline/intake/schemas.mjs), and a pipeline test holds the two together.
+export const PHOTO_FIELDS = {
+  step: [1, 2, 3],
+  usual_look: [true, false],
+  season: ['spring', 'summer', 'autumn', 'winter', 'any'],
+  growth_stage: {
+    leaf: ['young', 'mature', 'autumn'],
+    bark: ['young', 'mature', 'old'],
+    fruit: ['young', 'unripe', 'ripe', 'after_seed_fall'],
+  },
+  photo_features: {
+    leaf: [...KEY_FEATURES.leaf, ...OTHER_FEATURES.leaf],
+    bark: [...KEY_FEATURES.bark, ...OTHER_FEATURES.bark],
+    fruit: [...KEY_FEATURES.fruit, ...OTHER_FEATURES.fruit],
+  },
+  side: ['upper', 'under', 'both'],
+  scale: ['hand', 'ruler', 'coin', 'person', 'other', 'none'],
+  // not_for also takes a word feature key. The check against features.json
+  // comes with that file.
+  not_for: ['species', 'subgroup', 'group', 'none'],
+  rules: ['2026-10'],
+};
+
+const FEATURE_KEY = /^[a-z][a-z_]*$/;
+const uniqueKeys = (value) => Array.isArray(value)
+  && value.every((one) => typeof one === 'string' && FEATURE_KEY.test(one))
+  && new Set(value).size === value.length;
+
+// A photo feature of another part is wrong on this part. A name that no part
+// has is a depth feature of the species, such as two_heads.
+function badFeatures(names, part) {
+  const own = PHOTO_FIELDS.photo_features[part] ?? [];
+  const others = Object.values(PHOTO_FIELDS.photo_features).flat();
+  return names.filter((name) => !own.includes(name) && others.includes(name));
+}
+
+// One message per bad photo field of a manifest row, or of the photo object of
+// a verdict with the row's channel. A field that is not there is not checked.
+// null is a real value of two fields: a side that no part but a leaf has, and
+// a growth stage that the judge did not give.
+export function photoFieldErrors(row) {
+  const errors = [];
+  const part = row.channel;
+  const has = (field) => row[field] !== undefined;
+  const text = (field) => JSON.stringify(row[field]);
+  for (const field of ['step', 'usual_look', 'season', 'scale', 'rules']) {
+    if (has(field) && !PHOTO_FIELDS[field].includes(row[field])) {
+      errors.push(`${field} ${text(field)} is not one of ${PHOTO_FIELDS[field].join(', ')}`);
+    }
+  }
+  if (has('growth_stage') && row.growth_stage !== null) {
+    const stages = PHOTO_FIELDS.growth_stage[part] ?? [];
+    if (!stages.includes(row.growth_stage)) {
+      errors.push(`growth_stage ${text('growth_stage')} is not a growth stage of ${part}`);
+    }
+  }
+  if (has('photo_features')) {
+    if (!uniqueKeys(row.photo_features)) {
+      errors.push(`photo_features ${text('photo_features')} is not a list of unique feature keys`);
+    } else {
+      const bad = badFeatures(row.photo_features, part);
+      if (bad.length > 0) errors.push(`photo_features ${bad.join(', ')} is not a photo feature of ${part}`);
+    }
+  }
+  if (has('side') && row.side !== null) {
+    if (part !== 'leaf') errors.push(`side ${text('side')} is on a ${part} photo; only a leaf has a side`);
+    else if (!PHOTO_FIELDS.side.includes(row.side)) {
+      errors.push(`side ${text('side')} is not one of ${PHOTO_FIELDS.side.join(', ')}`);
+    }
+  }
+  if (has('not_for') && !uniqueKeys(row.not_for)) {
+    errors.push(`not_for ${text('not_for')} is not a list of unique depths or word feature keys`);
+  }
+  return errors;
+}
 
 // A row a card may show. A retired row is gone for good. A hard row is held
 // back for now: its file stays in the bucket, and a later content task picks
@@ -222,6 +302,16 @@ export function validateContent(raw) {
     if (image.difficulty !== undefined && !DIFFICULTIES.includes(image.difficulty)) {
       fail('images/manifest.json',
         `the ${where} row has difficulty ${String(image.difficulty)}; the only value is hard`);
+    }
+    for (const message of photoFieldErrors(image)) {
+      fail('images/manifest.json', `the ${where} row has a bad photo field: ${message}`);
+    }
+    // Until cutover the app hides difficulty step 3 through the hard value, so
+    // the two fields must agree. A row with no step keeps the older rule.
+    if (image.step !== undefined && (image.step === 3) !== (image.difficulty === 'hard')) {
+      fail('images/manifest.json', image.step === 3
+        ? `the ${where} row has step 3 and no difficulty hard`
+        : `the ${where} row has step ${String(image.step)} and difficulty hard`);
     }
     // Both screens print author, source, and license as the photo credit. A
     // row without them renders the word undefined on a public page. A retired

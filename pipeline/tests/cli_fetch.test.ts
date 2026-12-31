@@ -395,6 +395,8 @@ function setup(t: TestContext, routes: Map<string, Route> = new Map(), throwOn?:
     // The fixture bytes are five-byte stand-ins, not JPEGs. Every row scores as colour here.
     // A colour test sets `deps.chroma = chromaOf` and serves real JPEGs.
     chroma: async () => 100,
+    compose: async () => {},
+    projectsDir: '',
     validate: validateContent,
     cdnBase: CDN_BASE,
     now: () => new Date(NOW),
@@ -697,6 +699,15 @@ test('species list stops on an unknown symbol in include', async (t) => {
 
   assert.equal(await runCommand(['species', 'list', 'demo'], deps), 1);
   assert.deepEqual(err, ['unknown PLANTS symbol in include: QUZZ']);
+  assert.deepEqual(changes(exec), []);
+});
+
+test('species list stops on an include symbol outside the genera of the run', async (t) => {
+  const { root, deps, exec, err } = setup(t, checklistRoutes());
+  seedRun(root, { bucket: 'simple_lobed', states: 'CO', include: 'QUGA', channels: 'leaf' }, () => {});
+
+  assert.equal(await runCommand(['species', 'list', 'demo'], deps), 1);
+  assert.deepEqual(err, ['not an accepted symbol in the genera of the run: QUGA. Add the genus with --genera.']);
   assert.deepEqual(changes(exec), []);
 });
 

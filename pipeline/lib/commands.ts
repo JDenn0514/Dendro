@@ -15,6 +15,26 @@ import {
   type Candidate,
   type SourceKey,
 } from './candidates.ts';
+import {
+  DEFAULT_BASE,
+  MANIFEST_NAME,
+  baseRef,
+  baseResolved,
+  commitRun,
+  contentFile,
+  flagValue,
+  isoNow,
+  lastVerdicts,
+  localBytes,
+  positional,
+  printFailures,
+  readJsonOr,
+  readManifest,
+  readSpecies,
+  relative,
+  sortKeys,
+  writeJson,
+} from './command_support.ts';
 import { categoryUrl, commonsCandidates, parseCategoryListing } from './commons.ts';
 import { SECTION_PAGES, buildSectionTable, loadSectionTable, nextPageUrl, sectionFor } from './fna.ts';
 import { HELD_BACK, heldBackRows, isHeldBack } from './hold_back.ts';
@@ -51,6 +71,17 @@ import {
   asString,
   parseJson as parseJsonBody,
 } from './json_fields.ts';
+import { intakeGaps, type IntakeReport } from './intake_report.ts';
+import {
+  intakeAgreement,
+  intakeCheck,
+  intakeCollect,
+  intakeFrozen,
+  intakeJobs,
+  intakePick,
+  intakeReportOf,
+} from './intake_commands.ts';
+import type { Compose } from './intake_images.ts';
 import { appendJsonl, readJsonl } from './jsonl.ts';
 import { licenseAllowedAt } from './licenses.ts';
 import {
@@ -59,6 +90,7 @@ import {
   publishApproved,
   retireRows,
   setDifficulty,
+  setPhotoFields,
   shownRows,
   type Difficulty,
   type ManifestRow,
@@ -85,6 +117,7 @@ import {
   type ReportUnitRow,
 } from './report.ts';
 import {
+  flagValues,
   CONTENT_PATHS,
   csvList,
   errorMessage,
@@ -118,6 +151,7 @@ import { spellingVariants } from './spellings.ts';
 import { deferredStorage, type Storage } from './storage.ts';
 import { tsoRows } from './tso.ts';
 import {
+  PHOTO_FIELD_NAMES,
   VERDICT_KINDS,
   countByTargetChannel,
   decisionsToVerdicts,
@@ -126,6 +160,7 @@ import {
   validateVerdicts,
   type Decision,
   type EscalationCase,
+  type PhotoFields,
   type Verdict,
   type VerdictKind,
 } from './verdicts.ts';
@@ -179,12 +214,16 @@ export interface CliDeps {
   resize: Resize;
   /** The colour measure. `pipeline/cli.ts` loads `chromaOf` on first use, so `ids check` needs no sharp. */
   chroma: Chroma;
+  /** Draws a contact sheet. `pipeline/cli.ts` loads `sharpCompose` on first use. */
+  compose: Compose;
+  /** The folder where Claude Code keeps the records and the transcripts of a session. */
+  projectsDir: string;
   validate: (raw: RawContent) => ValidationResult;
   cdnBase: string;
   now: () => Date;
 }
 
-type Handler = (rest: string[], deps: CliDeps) => Promise<number>;
+export type Handler = (rest: string[], deps: CliDeps) => Promise<number>;
 
 /** The name every verdict this command writes carries. D11 keeps one writer. */
 export const CHECK_AGENT = 'photo_check_agent';
@@ -223,20 +262,28 @@ const USAGE = `usage: node pipeline/cli.ts <command> [flags]
   run pr <name>
   run finish <name>
   images retire <hash> --reason "<text>"
+  images retire --from <file> [--allow-species <SYMBOL> ...]
+  images fields --from <file>
   images difficulty <hash> --set hard
   images difficulty <hash> --clear
   data sections
   data inat-terms
   ids check [--base <ref>]
+  intake frozen --base <ref>
+  intake jobs <name> --pass reject|judge|rank --out <dir> [--powo <dir>] [--retry]
+  intake collect <name> --pass reject|judge|rank --run <id> [--run <id> ...]
+  intake pick <name> --out <dir> [--check full|step1] [--widen]
+  intake agreement
+  intake check <name> --from <file> [--from <file> ...]
 
 A flag name is kebab-case. A csv value splits on commas and each part is trimmed.
---base names the ref the append-only check reads, and defaults to main.
+--base names the ref that the append-only check and intake frozen read, and defaults to main.
 A run command that writes needs HEAD on content/<name>. run init checks it out.
-images retire, images difficulty, and species retire need a content/ branch.
+images retire, images fields, images difficulty, and species retire need a content/ branch.
 --refresh works on every command and bypasses the cache for that command.`;
 
 /** A first word that takes a second word. Every other command is one word. */
-const GROUPS: Set<string> = new Set(['run', 'species', 'photos', 'data', 'images', 'ids']);
+const GROUPS: Set<string> = new Set(['run', 'species', 'photos', 'data', 'images', 'ids', 'intake']);
 
 const ADD_REQUIRED: string[] = ['target', 'origin', 'file-url', 'source', 'author', 'license'];
 
@@ -309,8 +356,15 @@ async function speciesList(rest: string[], deps: CliDeps): Promise<number> {
       return 1;
     }
   }
+  // `include` passes the range gate inside the genera of the run. It adds no genus.
+  const listed = new Set(acceptedSymbols(rows, scope.genera));
+  const outside = scope.include.filter((symbol) => !listed.has(symbol));
+  if (outside.length > 0) {
+    console.error(`not an accepted symbol in the genera of the run: ${outside.join(', ')}. Add the genus with --genera.`);
+    return 1;
+  }
 
-  const wanted = [...new Set([...acceptedSymbols(rows, scope.genera), ...scope.include])].sort();
+  const wanted = [...listed].sort();
   const profiles: Record<string, PlantsProfile> = {};
   const distribution: Record<string, string[]> = {};
   const noProfile: string[] = [];
@@ -985,9 +1039,16 @@ const COMMANDS: Record<string, Handler> = {
   'run pr': runPr,
   'run finish': runFinish,
   'images retire': imagesRetire,
+  'images fields': imagesFields,
   'images difficulty': imagesDifficulty,
   'species retire': speciesRetire,
   'ids check': idsCheck,
+  'intake frozen': intakeFrozen,
+  'intake jobs': intakeJobs,
+  'intake collect': intakeCollect,
+  'intake pick': intakePick,
+  'intake agreement': intakeAgreement,
+  'intake check': intakeCheck,
 };
 
 interface FetchContext {
@@ -1228,13 +1289,6 @@ function withNoProfile(
   return rows.sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
-/** D16: every url the run gave up on reaches the reader. */
-function printFailures(deps: CliDeps): void {
-  for (const failure of deps.http.failures) {
-    console.error(`fetch failed: ${failure.status} ${failure.url}: ${failure.message}`);
-  }
-}
-
 function recordFailure(
   http: Http,
   url: string,
@@ -1253,40 +1307,11 @@ function parseJson(http: Http, url: string, result: TextResult, at: string): unk
   return null;
 }
 
-function sortKeys<T>(table: Record<string, T>): Record<string, T> {
-  const sorted: Record<string, T> = {};
-  for (const key of Object.keys(table).sort()) sorted[key] = table[key];
-  return sorted;
-}
-
-function writeJson(file: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-}
-
-function relative(root: string, file: string): string {
-  return path.relative(root, file).split(path.sep).join('/');
-}
-
-function positional(rest: string[], usage: string): string {
-  const value = rest[0];
-  if (value === undefined || value.startsWith('--')) {
-    throw new Error(`usage: node pipeline/cli.ts ${usage}`);
-  }
-  return value;
-}
-
-function isoNow(deps: CliDeps): string {
-  return deps.now().toISOString().replace(/\.\d+Z$/, 'Z');
-}
-
 /** A chroma score with one decimal place, as the refusal and the audit lines print it. */
 function chromaText(score: number): string {
   return score.toFixed(1);
 }
 
-const MANIFEST_NAME = path.join('images', 'manifest.json');
-const DEFAULT_BASE = 'main';
 const IMAGES_RETIRED = 'every approved image was retired';
 const MISSING_FILE = 'the local file is missing';
 const NO_INAT_TAXON = 'no iNat taxon';
@@ -1380,6 +1405,7 @@ async function runFinish(rest: string[], deps: CliDeps): Promise<number> {
 }
 
 async function imagesRetire(rest: string[], deps: CliDeps): Promise<number> {
+  if (rest[0] === '--from') return imagesRetireFrom(rest, deps);
   const hash = positional(rest, 'images retire <hash> --reason "<text>"');
   const flags = parseFlags(rest.slice(1));
   const reason = flagValue(flags, 'reason');
@@ -1403,6 +1429,110 @@ async function imagesRetire(rest: string[], deps: CliDeps): Promise<number> {
   }
   const rows = `${result.retired} manifest row${result.retired === 1 ? '' : 's'}`;
   console.log(`${rows} retired for ${hash}`);
+  return 0;
+}
+
+/**
+ * The rows of an audit file: a JSON list with one object for each hash. A hash that comes twice,
+ * a hash that no manifest row carries, and a field that is missing or unknown are each a problem.
+ */
+function auditRows(
+  deps: CliDeps,
+  file: string,
+  fields: string[],
+  manifest: ManifestRow[],
+): { rows: Record<string, unknown>[]; problems: string[] } {
+  const list = asArray(readJsonFile(path.resolve(deps.root, file)));
+  if (list === null) return { rows: [], problems: [`${file} is not a JSON list`] };
+  const known = new Set(manifest.map((one) => one.hash));
+  const seen = new Set<string>();
+  const rows: Record<string, unknown>[] = [];
+  const problems: string[] = [];
+  list.forEach((value, i) => {
+    const row = asRecord(value);
+    const hash = asString(row?.hash);
+    if (row === null || hash === null) {
+      problems.push(`entry ${i + 1} has no hash`);
+      return;
+    }
+    if (seen.has(hash)) problems.push(`${hash} comes twice`);
+    if (!known.has(hash)) problems.push(`no manifest row carries hash ${hash}`);
+    seen.add(hash);
+    for (const name of fields) if (row[name] === undefined) problems.push(`${hash} has no ${name}`);
+    for (const name of Object.keys(row)) {
+      if (name !== 'hash' && !fields.includes(name)) problems.push(`${hash} has the unknown field ${name}`);
+    }
+    rows.push(row);
+  });
+  if (list.length === 0) problems.push(`${file} is empty`);
+  return { rows, problems };
+}
+
+function refused(problems: string[]): number {
+  for (const one of problems) console.error(one);
+  console.error('nothing written');
+  return 1;
+}
+
+/** `images retire --from`: retires many rows in one commit, with a guard on whole species. */
+async function imagesRetireFrom(rest: string[], deps: CliDeps): Promise<number> {
+  const file = flagValue(parseFlags(rest), 'from');
+  if (file === null) throw new Error('images retire --from needs a file');
+  const allowed = new Set(flagValues(rest, 'allow-species'));
+  const before = readManifest(deps.root);
+  const { rows, problems } = auditRows(deps, file, ['reason'], before);
+  for (const one of rows) {
+    if (typeof one.reason !== 'string' || one.reason.trim() === '') problems.push(`${String(one.hash)} has an empty reason`);
+  }
+  if (problems.length > 0) return refused(problems);
+
+  const at = isoNow(deps).slice(0, 10);
+  let after = before;
+  let count = 0;
+  for (const one of rows) {
+    const result = retireRows(after, String(one.hash), String(one.reason), at);
+    after = result.rows;
+    count += result.retired;
+  }
+  const species = readSpecies(deps.root);
+  const live = new Set(Object.keys(species).filter((symbol) => !isRetired(species[symbol])));
+  markRetiredSpecies(species, after, at);
+  const gone = [...live].filter((symbol) => isRetired(species[symbol]));
+  const guarded = gone.filter((symbol) => !allowed.has(symbol));
+  if (guarded.length > 0) {
+    return refused(guarded.map((symbol) =>
+      `${symbol} would lose every photo and retire. Ask the owner, then add --allow-species ${symbol}.`));
+  }
+  // The validator refuses a live species with no shown photo that no confusion edge names.
+  const subject = `retire ${rows.length} image${rows.length === 1 ? '' : 's'} from the audit`;
+  if (!(await commitRetire(deps, species, before, after, subject))) return 1;
+  console.log(`${count} manifest row${count === 1 ? '' : 's'} retired for ${rows.length} hash${rows.length === 1 ? '' : 'es'}`);
+  if (gone.length > 0) console.log(`species retired: ${gone.join(', ')}`);
+  return 0;
+}
+
+/** `images fields --from`: sets the photo fields of the owner's audit on the published rows. */
+async function imagesFields(rest: string[], deps: CliDeps): Promise<number> {
+  const file = flagValue(parseFlags(rest), 'from');
+  if (file === null) throw new Error('images fields needs --from <file>');
+  const before = readManifest(deps.root);
+  const { rows, problems } = auditRows(deps, file, PHOTO_FIELD_NAMES, before);
+  if (problems.length > 0) return refused(problems);
+  let after = before;
+  let count = 0;
+  for (const { hash, ...fields } of rows) {
+    // The validator checks each value on the row, before anything is written.
+    const result = setPhotoFields(after, String(hash), fields as unknown as PhotoFields);
+    after = result.rows;
+    count += result.matched;
+  }
+  if (JSON.stringify(after) === JSON.stringify(before)) {
+    console.log('no manifest row changed');
+    return 0;
+  }
+  const subject = `set the photo fields of ${rows.length} image${rows.length === 1 ? '' : 's'}`;
+  if (!(await commitContent(deps, readSpecies(deps.root), after, subject))) return 1;
+  console.log(`photo fields set on ${count} manifest row${count === 1 ? '' : 's'} for ${rows.length} hash${rows.length === 1 ? '' : 'es'}`);
   return 0;
 }
 
@@ -1662,6 +1792,9 @@ async function buildContent(
     loaded: loaded.content,
     warnings: result.warnings,
     hardIds,
+    intake: scope.intake === undefined
+      ? null
+      : (rows) => intakeReportOf(deps.root, { name, scope, candidates, verdicts, rows }),
   });
   writeJson(path.join(dir, 'build.json'), data);
   // A cap that photos fetch recorded reaches the reader again here.
@@ -1766,6 +1899,8 @@ function reportData(input: {
   warnings: ValidationMessage[];
   /** Approved candidates whose row is hard. They do not count toward a channel. */
   hardIds: Set<string>;
+  /** The intake part of the report, or null for a run of the old photo check. */
+  intake: ((rows: ReportSpeciesRow[]) => IntakeReport) | null;
 }): BuildReport {
   const { name, scope, statuses, candidates, verdicts, raw, loaded, warnings } = input;
   const counts = countByTargetChannel(
@@ -1788,6 +1923,7 @@ function reportData(input: {
     rows.push({ symbol: dropped.symbol, status: 'dropped', reason: dropped.reason, counts: {} });
   }
 
+  const intake = input.intake === null ? null : input.intake(rows);
   const kinds: Record<string, number> = {};
   for (const one of lastVerdicts(verdicts)) kinds[one.verdict] = (kinds[one.verdict] ?? 0) + 1;
   const sources: Record<string, number> = {};
@@ -1799,7 +1935,7 @@ function reportData(input: {
     run: name,
     channels: scope.channels,
     species: rows,
-    gaps: buildGaps(rows, scope.channels, scope.concepts),
+    gaps: intake === null ? buildGaps(rows, scope.channels, scope.concepts) : intakeGaps(intake.cells),
     units: unitRows(raw.units, loaded, warnings),
     counts: {
       candidates_by_source: sortKeys(sources),
@@ -1808,6 +1944,7 @@ function reportData(input: {
       fetch_failures: scope.fetch_failures,
       stop_rule_fired: stopRule(verdicts).fired,
     },
+    ...(intake === null ? {} : { intake }),
   };
 }
 
@@ -1983,13 +2120,6 @@ async function inatTaxonOf(
   return taxon;
 }
 
-function localBytes(root: string, candidate: Candidate): Uint8Array | null {
-  if (candidate.local === null) return null;
-  const file = path.join(root, candidate.local);
-  if (!fs.existsSync(file)) return null;
-  return fs.readFileSync(file);
-}
-
 /** Prints every message. Returns the result, or null when the set holds an error. */
 function validated(deps: CliDeps, raw: RawContent): ValidationResult | null {
   const result = deps.validate(raw);
@@ -1998,50 +2128,11 @@ function validated(deps: CliDeps, raw: RawContent): ValidationResult | null {
   return result.errors.length === 0 ? result : null;
 }
 
-/**
- * Commits the paths a run writes, only on the run's branch. `photos fetch` can run for an
- * hour, so the branch is read again here. A path that is not on disk is left out, because
- * git fails on a pathspec that matches nothing.
- */
-function commitRun(deps: CliDeps, name: string, message: string): void {
-  requireRunBranch(deps.exec, name);
-  const paths = runPaths(name).filter((one) => fs.existsSync(path.join(deps.root, ...one.split('/'))));
-  gitCommitPaths(deps.exec, message, paths);
-}
-
 function pushBranch(deps: CliDeps, name: string): boolean {
   const result = deps.exec('git', ['push', '-u', 'origin', `content/${name}`]);
   if (result.code === 0) return true;
   console.error(`git push failed with code ${result.code}: ${result.out}`);
   return false;
-}
-
-/**
- * `readPublished` reads four absent files as a first run. `gitShowOf` gives null only when
- * git says the ref does not hold a path, and it throws on a bad ref. A ref that does not
- * resolve still gets its own line here, before any read. Prints the line and returns false
- * when the ref is not a commit.
- */
-function baseResolved(deps: CliDeps, base: string): boolean {
-  const result = deps.exec('git', ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]);
-  if (result.code === 0) return true;
-  console.error(`base ${base} does not resolve to a commit`);
-  return false;
-}
-
-/**
- * The ref that holds the published content. GitHub Actions checks out a pull request
- * without a local main, so the CI step of Task 18 passes --base origin/main.
- */
-function baseRef(flags: Record<string, string>): string {
-  const value = flags.base;
-  return value === undefined || value === 'true' ? DEFAULT_BASE : value;
-}
-
-/** A flag with a real value. `parseFlags` gives a bare flag the value `true`. */
-function flagValue(flags: Record<string, string>, key: string): string | null {
-  const value = flags[key];
-  return value === undefined || value === 'true' ? null : value;
 }
 
 function rawOf(
@@ -2071,33 +2162,9 @@ function contentSetOf(raw: RawContent): ContentSet {
   };
 }
 
-/** The last row for a candidate id wins, so an owner decision beats an agent verdict. */
-function lastVerdicts(verdicts: Verdict[]): Verdict[] {
-  const last = new Map<string, Verdict>();
-  for (const one of verdicts) last.set(one.candidate_id, one);
-  return [...last.values()];
-}
-
-function contentFile(root: string, name: string): string {
-  return path.join(root, 'content', name);
-}
-
-function readSpecies(root: string): Record<string, SpeciesRecord> {
-  return readJsonOr<Record<string, SpeciesRecord>>(contentFile(root, 'species.json'), {});
-}
-
-function readManifest(root: string): ManifestRow[] {
-  return readJsonOr<ManifestRow[]>(contentFile(root, MANIFEST_NAME), []);
-}
-
 /** An authored input the build cannot invent. Its absence is an error, not an empty list. */
 function readContentList<T>(root: string, name: string): T[] {
   const file = contentFile(root, name);
   if (!fs.existsSync(file)) throw new Error(`${relative(root, file)} is missing`);
   return readJsonFile(file) as T[];
-}
-
-function readJsonOr<T>(file: string, fallback: T): T {
-  if (!fs.existsSync(file)) return fallback;
-  return readJsonFile(file) as T;
 }

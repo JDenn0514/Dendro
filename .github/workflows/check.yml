@@ -40,6 +40,10 @@ jobs:
         # A card ID is a foreign key in other people's review logs. Once an ID has
         # shipped it never leaves the content, retired or not.
         run: node pipeline/cli.ts ids check --base origin/main
+      - name: Check the frozen intake files
+        # The check reads the record of main, so a pull request cannot change a
+        # frozen file and its hash together.
+        run: node pipeline/cli.ts intake frozen --base origin/main
 
   # The pipeline tests need the dev dependencies: some tests make and read real
   # JPEGs with sharp. So this job installs them, apart from the check job.

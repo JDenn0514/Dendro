@@ -1,3 +1,5 @@
+import { intakeSection, tallyText, type IntakeReport } from './intake_report.ts';
+
 export interface ReportSpeciesRow {
   symbol: string;
   status: string;
@@ -9,6 +11,12 @@ export interface ReportGapRow {
   symbol: string;
   channel: string;
   count: number;
+  /** The rest is on the gap of an intake run: a difficulty step below its quota. */
+  step?: number;
+  quota?: number;
+  /** The usual-look photos of the cell, by season and by view. */
+  seasons?: Record<string, number>;
+  views?: Record<string, number>;
 }
 
 export interface ReportUnitRow {
@@ -40,12 +48,14 @@ export interface ReportData {
     fetch_failures: number;
     stop_rule_fired: boolean;
   };
+  /** Only on a run of the photo intake. */
+  intake?: IntakeReport;
 }
 
 export const GAP_THRESHOLD = 4;
 
 // A species the run dropped, or one with no authored file, has no gap to fill.
-const GAP_STATUSES = ['included', 'no_photos'];
+export const GAP_STATUSES = ['included', 'no_photos'];
 
 function compare(a: string, b: string): number {
   if (a < b) return -1;
@@ -56,7 +66,7 @@ function compare(a: string, b: string): number {
 // A concept target such as `bark/plated` lives in one channel, the prefix of
 // its key. The other run channels hold no photo for it, so they are not gaps.
 // A species target does have every run channel.
-function gapChannels(symbol: string, channels: string[], concepts: string[]): string[] {
+export function gapChannels(symbol: string, channels: string[], concepts: string[]): string[] {
   // The run's own list decides. Without one, a qualified key marks a concept.
   const isConcept = concepts.length > 0 ? concepts.includes(symbol) : symbol.includes('/');
   const slash = symbol.indexOf('/');
@@ -134,13 +144,21 @@ export function renderReport(data: ReportData): string {
   out.push('');
 
   out.push('## Channel gaps', '');
-  out.push(
-    ...table(
+  out.push(...(data.intake === undefined
+    ? table(
       ['Symbol', 'Channel', 'Approved'],
       data.gaps.map((gap) => [gap.symbol, gap.channel, String(gap.count)]),
-    ),
-  );
+    )
+    : table(
+      ['Symbol', 'Channel', 'Step', 'Approved', 'Quota', 'Usual look by season', 'Usual look by view'],
+      data.gaps.map((gap) => [
+        gap.symbol, gap.channel, String(gap.step), String(gap.count), String(gap.quota),
+        tallyText(gap.seasons ?? {}), tallyText(gap.views ?? {}),
+      ]),
+    )));
   out.push('');
+
+  if (data.intake !== undefined) out.push(...intakeSection(data.intake, table));
 
   out.push('## Units', '');
   out.push(

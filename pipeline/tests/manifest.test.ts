@@ -16,6 +16,7 @@ import {
   shownRows,
 } from '../lib/manifest.ts';
 import type { ManifestRow } from '../lib/manifest.ts';
+import { photoFields } from './helpers.ts';
 
 const ROW_FIELDS = [
   'hash', 'target', 'channel', 'source', 'author',
@@ -522,4 +523,55 @@ test('hardCandidateIds reads the hard tag of an approve that has no row yet', ()
     verd({ candidate_id: 'c3' }),
   ];
   assert.deepEqual([...hardCandidateIds(rows, candidates, verdicts)], ['c1']);
+});
+
+const BARK = { season: 'any', growth_stage: 'old', photo_features: ['texture', 'pattern'], side: null };
+
+test('an approve with a photo object writes each photo field after note, and step 3 is hard', async () => {
+  const h = harness({ [CACHE_1]: 'alpha', [CACHE_2]: 'beta' });
+  const photo = photoFields({ ...BARK, step: 3 });
+  // The key order of the verdict does not decide the order of the row.
+  const mixed = Object.fromEntries(Object.entries(photo).reverse()) as unknown as typeof photo;
+  const result = await publishApproved({
+    deps: h.deps,
+    candidates: [cand({}), cand({ id: 'c2', origin: ORIGIN_2, local: CACHE_2 })],
+    verdicts: [
+      verd({ photo: mixed }),
+      // The difficulty step decides, not an old tag.
+      verd({ candidate_id: 'c2', tags: ['hard'], photo: photoFields(BARK) }),
+    ],
+    rows: [],
+  });
+  const [hard, plain] = result.rows;
+  assert.deepEqual(Object.keys(hard), [
+    ...ROW_FIELDS, 'step', 'usual_look', 'season', 'growth_stage', 'photo_features',
+    'side', 'scale', 'not_for', 'rules', 'difficulty',
+  ]);
+  assert.equal(hard.difficulty, 'hard');
+  assert.deepEqual(hard.photo_features, ['texture', 'pattern']);
+  assert.equal(plain.step, 1);
+  assert.equal('difficulty' in plain, false);
+});
+
+test('a photo object does not change a row already in the manifest', async () => {
+  const h = harness({ [CACHE_1]: 'alpha' });
+  const first = await publishApproved({
+    deps: h.deps, candidates: [cand({})], verdicts: [verd({})], rows: [],
+  });
+  const second = await publishApproved({
+    deps: h.deps,
+    candidates: [cand({})],
+    verdicts: [verd({ photo: photoFields({ ...BARK, step: 3 }) })],
+    rows: first.rows,
+  });
+  assert.deepEqual(second.rows, first.rows);
+});
+
+test('hardCandidateIds reads step 3 of an intake approve that has no row yet', () => {
+  const verdicts = [
+    verd({ photo: photoFields({ ...BARK, step: 3 }) }),
+    verd({ candidate_id: 'c2', photo: photoFields({ ...BARK, step: 2 }) }),
+  ];
+  const candidates = [cand({}), cand({ id: 'c2', origin: ORIGIN_2 })];
+  assert.deepEqual([...hardCandidateIds([], candidates, verdicts)], ['c1']);
 });

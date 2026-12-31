@@ -1,7 +1,8 @@
 // The entry point. It builds the real CliDeps and hands the argv to runCommand.
 // Every global the pipeline reads is read here: process.argv, process.env,
-// process.cwd, the clock, fetch, and spawnSync. No lib/ module reads one.
+// process.cwd, the home folder, the clock, fetch, and spawnSync. No lib/ module reads one.
 import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -11,6 +12,7 @@ import { CDN_BASE, validateContent } from '../app/logic/content.js';
 import { runCommand, type CliDeps } from './lib/commands.ts';
 import { createHttp } from './lib/http.ts';
 import type { Chroma, Resize } from './lib/images.ts';
+import type { Compose } from './lib/intake_images.ts';
 import type { Exec } from './lib/run.ts';
 import type { Storage } from './lib/storage.ts';
 
@@ -36,6 +38,12 @@ const lazyResize: Resize = async (bytes, maxSide, quality) => {
 const lazyChroma: Chroma = async (bytes) => {
   const { chromaOf } = await import('./lib/chroma.ts');
   return chromaOf(bytes);
+};
+
+// The contact sheets of the intake need sharp too.
+const lazyCompose: Compose = async (tiles, out) => {
+  const { sharpCompose } = await import('./lib/sharp_compose.ts');
+  return sharpCompose(tiles, out);
 };
 
 function lazyStorage(): Storage {
@@ -90,10 +98,13 @@ async function main(): Promise<void> {
       cacheDir: path.join(root, 'pipeline', 'cache'),
       fetchImpl: fetch,
       refresh,
+      log: (line) => console.error(line),
     }),
     storage: lazyStorage(),
     resize: lazyResize,
     chroma: lazyChroma,
+    compose: lazyCompose,
+    projectsDir: path.join(os.homedir(), '.claude', 'projects'),
     validate: validateContent,
     cdnBase: CDN_BASE,
     now: () => new Date(),
