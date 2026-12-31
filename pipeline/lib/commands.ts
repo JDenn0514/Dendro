@@ -71,6 +71,7 @@ import {
   asString,
   parseJson as parseJsonBody,
 } from './json_fields.ts';
+import { intakeGaps, type IntakeReport } from './intake_report.ts';
 import {
   intakeAgreement,
   intakeCheck,
@@ -78,6 +79,7 @@ import {
   intakeFrozen,
   intakeJobs,
   intakePick,
+  intakeReportOf,
 } from './intake_commands.ts';
 import type { Compose } from './intake_images.ts';
 import { appendJsonl, readJsonl } from './jsonl.ts';
@@ -1783,6 +1785,9 @@ async function buildContent(
     loaded: loaded.content,
     warnings: result.warnings,
     hardIds,
+    intake: scope.intake === undefined
+      ? null
+      : (rows) => intakeReportOf(deps.root, { name, scope, candidates, verdicts, rows }),
   });
   writeJson(path.join(dir, 'build.json'), data);
   // A cap that photos fetch recorded reaches the reader again here.
@@ -1887,6 +1892,8 @@ function reportData(input: {
   warnings: ValidationMessage[];
   /** Approved candidates whose row is hard. They do not count toward a channel. */
   hardIds: Set<string>;
+  /** The intake part of the report, or null for a run of the old photo check. */
+  intake: ((rows: ReportSpeciesRow[]) => IntakeReport) | null;
 }): BuildReport {
   const { name, scope, statuses, candidates, verdicts, raw, loaded, warnings } = input;
   const counts = countByTargetChannel(
@@ -1909,6 +1916,7 @@ function reportData(input: {
     rows.push({ symbol: dropped.symbol, status: 'dropped', reason: dropped.reason, counts: {} });
   }
 
+  const intake = input.intake === null ? null : input.intake(rows);
   const kinds: Record<string, number> = {};
   for (const one of lastVerdicts(verdicts)) kinds[one.verdict] = (kinds[one.verdict] ?? 0) + 1;
   const sources: Record<string, number> = {};
@@ -1920,7 +1928,7 @@ function reportData(input: {
     run: name,
     channels: scope.channels,
     species: rows,
-    gaps: buildGaps(rows, scope.channels, scope.concepts),
+    gaps: intake === null ? buildGaps(rows, scope.channels, scope.concepts) : intakeGaps(intake.cells),
     units: unitRows(raw.units, loaded, warnings),
     counts: {
       candidates_by_source: sortKeys(sources),
@@ -1929,6 +1937,7 @@ function reportData(input: {
       fetch_failures: scope.fetch_failures,
       stop_rule_fired: stopRule(verdicts).fired,
     },
+    ...(intake === null ? {} : { intake }),
   };
 }
 

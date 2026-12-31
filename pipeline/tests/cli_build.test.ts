@@ -31,7 +31,9 @@ import { newScope, runDir, writeRun, type Exec } from '../lib/run.ts';
 import type { ReportData } from '../lib/report.ts';
 import { deferredStorage, memoryStorage } from '../lib/storage.ts';
 import type { Verdict } from '../lib/verdicts.ts';
+import type { CostRow } from '../lib/intake.ts';
 import { captureConsole, photoFields } from './helpers.ts';
+import { answer, FROZEN, REPO } from './intake_helpers.ts';
 
 const NOW = '2026-09-22T15:04:00Z';
 const TODAY = '2026-09-22';
@@ -459,6 +461,8 @@ interface SeedOptions {
   conceptRun?: string[];
   fetchFailures?: number;
   capped?: string[];
+  /** A run of the photo intake. The other runs here keep the old photo check. */
+  intake?: boolean;
 }
 
 function seed(root: string, options: SeedOptions = {}): void {
@@ -477,6 +481,7 @@ function seed(root: string, options: SeedOptions = {}): void {
       ? { bucket: 'simple_lobed', channels: options.channels ?? 'leaf,bark' }
       : { concepts: options.conceptRun.join(',') };
   const scope = newScope('demo', flags, NOW);
+  if (options.intake !== true) delete scope.intake;
   scope.species = options.conceptRun === undefined ? (options.species ?? ['QUGA']) : [];
   scope.dropped = [{ symbol: 'QUUN', reason: 'hybrid' }];
   scope.fetch_failures = options.fetchFailures ?? 0;
@@ -1313,6 +1318,77 @@ test('images difficulty will not hide the last photo of a species no edge names'
   assert.equal(manifestOf(root)[0].difficulty, undefined);
   assert.equal(storage.objects.has(objectKey(HASH_C)), true);
   assert.equal(called(exec, 'git', 'commit'), undefined);
+});
+
+// ---- A run of the photo intake.
+
+test('a build of an intake run writes the photo fields, the quota gaps, and the cost', async (t) => {
+  const { root, deps, err } = setup(t);
+  const [leaf, bark] = CANDIDATES;
+  const approve = (one: Candidate, channel: string, over: Parameters<typeof photoFields>[0]): Verdict => ({
+    candidate_id: one.id, verdict: 'approve', channel, tags: [], case: null, note: 'Clear.',
+    checked_by: 'owner', checked_at: NOW, photo: photoFields(over),
+  });
+  seed(root, {
+    intake: true,
+    verdicts: [
+      approve(leaf, 'leaf', { step: 1 }),
+      approve(bark, 'bark', { step: 3, side: null, photo_features: ['texture'], usual_look: false }),
+    ],
+  });
+  fs.mkdirSync(path.join(root, 'pipeline/intake'), { recursive: true });
+  fs.copyFileSync(path.join(REPO, 'pipeline/intake/frozen.json'), path.join(root, 'pipeline/intake/frozen.json'));
+  const cost = (over: Partial<CostRow>): CostRow => ({
+    wf_run: 'wf_1', job: 'reject:QUGA:b01', pass: 'reject', model: 'claude-haiku-5-5', effort: 'high', photos: 2,
+    candidate_ids: [], agent: 'a1', input: 100, output: 10, cache_write: 20, cache_read: 30, usd: 0.5, seconds: 1,
+    counted: true, reason: null, at: NOW, ...over,
+  });
+  const dir = path.join(runDir(root, 'demo'), 'intake');
+  writeJsonl(path.join(dir, 'costs.jsonl'), [
+    cost({}), cost({ agent: 'a2', usd: 0.25 }), cost({ agent: 'a3', usd: 0.13, counted: false, reason: 'no result' }),
+    cost({ agent: 'a4', pass: 'judge', usd: 1 }),
+  ]);
+  writeJsonl(path.join(dir, 'answers.jsonl'), [{
+    candidate_id: leaf.id, pass: 'judge', model: '', effort: '', job: '', wf_run: '', at: NOW, answers: answer('leaf'),
+    brief_sha256: FROZEN.sha256['pipeline/intake/judge-V1.md'], schema_sha256: FROZEN.sha256['pipeline/intake/schemas.mjs'],
+  }]);
+  const checked = { target: 'QUGA', part: 'leaf', step: 1, thin_cell: false, how: 'all', owner_step: 1, haiku_keep: true, haiku_step: 1 };
+  writeJson(root, 'pipeline/runs/demo/intake/codes.json', { [leaf.id]: 'c0001' });
+  writeJson(root, 'pipeline/runs/demo/intake/agreement.json', [{
+    run: 'demo', sheet: NOW, at: NOW, rung: 1, ladder: 1, widened: [],
+    checks: [{ ...checked, candidate_id: leaf.id, keep: true }, { ...checked, candidate_id: bark.id, keep: false }],
+    flags: [{ candidate_id: leaf.id, note: 'The season is wrong.' }],
+  }]);
+
+  assert.equal(await runCommand(['build', 'demo'], deps), 0, err.join(' | '));
+  const [first, second] = manifestOf(root);
+  assert.deepEqual([first.step, first.season, first.rules, 'difficulty' in first], [1, 'summer', '2026-10', false]);
+  assert.deepEqual([second.step, second.difficulty], [3, 'hard']);
+
+  const built = buildOf(root);
+  const looks = { seasons: { summer: 1 }, views: { 'one leaf, upper side': 1 } };
+  assert.deepEqual(built.gaps, [
+    { symbol: 'QUGA', channel: 'bark', step: 1, count: 0, quota: 3, seasons: {}, views: {} },
+    { symbol: 'QUGA', channel: 'bark', step: 2, count: 0, quota: 3, seasons: {}, views: {} },
+    { symbol: 'QUGA', channel: 'leaf', step: 2, count: 0, quota: 3, ...looks },
+    { symbol: 'QUGA', channel: 'leaf', step: 3, count: 0, quota: 2, ...looks },
+    { symbol: 'QUGA', channel: 'bark', step: 3, count: 1, quota: 2, seasons: {}, views: {} },
+    { symbol: 'QUGA', channel: 'leaf', step: 1, count: 1, quota: 3, ...looks },
+  ]);
+  const [reject] = built.intake?.costs ?? [];
+  assert.deepEqual([reject.agents, reject.input, reject.usd, reject.void_agents, reject.void_usd], [2, 200, 0.75, 1, 0.13]);
+
+  assert.equal(await runCommand(['report', 'demo'], deps), 0, err.join(' | '));
+  const text = readText(root, 'pipeline/runs/demo/report.md');
+  for (const line of [
+    '- Quota fill: 2 of 16 (12.5%)',
+    '- Picks that the owner kept: 1 of 2 (50.0%)',
+    '- USD: 1.88, or 0.94 for each approved photo',
+    '| QUGA | bark | Q332 (default) | 0/3 | 0/3 | 1/2 | 0/2 | 0 |',
+    '| reject | 2 | 200 | 20 | 40 | 60 | 0.75 | 1 | 0.13 |',
+    '| QUGA | leaf | 1 | 1 | 3 | summer 1 | one leaf, upper side 1 |',
+    '- c0001: The season is wrong.',
+  ]) assert.ok(text.includes(line), line);
 });
 
 // ---- The audit files.

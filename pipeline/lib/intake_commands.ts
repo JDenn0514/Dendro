@@ -81,9 +81,11 @@ import {
   type LadderState,
   type Rung,
 } from './intake_ladder.ts';
+import { intakeReport, type IntakeReport } from './intake_report.ts';
 import { sheetHtml, sheetPages, sheetSections } from './intake_sheet.ts';
 import { asRecord, asString } from './json_fields.ts';
 import { appendJsonl, readJsonl } from './jsonl.ts';
+import { GAP_STATUSES, gapChannels, type ReportSpeciesRow } from './report.ts';
 import {
   INTAKE_METHOD,
   flagValues,
@@ -811,4 +813,28 @@ function printCells(cells: CellPicks[]): void {
   const short = cells.reduce((sum, cell) => sum + STEPS.reduce((n, step) => n + cell.short[step], 0), 0);
   const picked = cells.reduce((sum, cell) => sum + STEPS.reduce((n, step) => n + cell.picks[step].length, 0), 0);
   console.log(`${picked} picks, ${short} short slots`);
+}
+
+/** The intake part of `build.json`, from the files of the run. */
+export function intakeReportOf(root: string, input: {
+  name: string;
+  scope: RunScope;
+  candidates: Candidate[];
+  verdicts: Verdict[];
+  rows: ReportSpeciesRow[];
+}): IntakeReport {
+  const { scope } = input;
+  const dir = runDir(root, input.name);
+  const frozen = readJsonFile(path.join(root, ...FROZEN_PATH.split('/'))) as FrozenRecord;
+  return intakeReport({
+    species: input.rows.filter((one) => GAP_STATUSES.includes(one.status)),
+    channelsOf: (symbol) => gapChannels(symbol, scope.channels, scope.concepts),
+    verdicts: input.verdicts,
+    targetOf: new Map(input.candidates.map((one) => [one.id, one.target])),
+    judge: answersOf(readJsonl<AnswerRow>(intakeFile(dir, 'answers.jsonl')), 'judge', frozen),
+    costs: readJsonl<CostRow>(intakeFile(dir, 'costs.jsonl')),
+    agreement: readRows(intakeFile(dir, 'agreement.json')),
+    codes: readJsonOr<Record<string, string>>(intakeFile(dir, 'codes.json'), {}),
+    quota: (symbol, channel) => quotaOf(authoredOf(root, symbol), channel),
+  });
 }
