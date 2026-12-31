@@ -2,12 +2,77 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { baseRef, baseResolved } from './command_support.ts';
+import type { Candidate } from './candidates.ts';
+import {
+  baseRef,
+  baseResolved,
+  commitRun,
+  flagValue,
+  isoNow,
+  positional,
+  readJsonOr,
+  readSpecies,
+  relative,
+  writeJson,
+} from './command_support.ts';
 import type { CliDeps } from './commands.ts';
 import { sha256Hex } from './hash.ts';
 import { gitShowOf } from './ids.ts';
+import {
+  PARTS,
+  PASSES,
+  RANGE,
+  STEPS,
+  answersOf,
+  assignCodes,
+  decidedOf,
+  estimate,
+  frozenHashes,
+  groupLine,
+  judgeJob,
+  judgeJobs,
+  passedFilter,
+  picks,
+  quotaOf,
+  rankHolds,
+  rankJob,
+  rankJobs,
+  rankSets,
+  runEstimate,
+  speciesPools,
+  targetsIn,
+  type Answer,
+  type AnswerRow,
+  type Answers,
+  type CellPicks,
+  type CostRow,
+  type Decided,
+  type FrozenRecord,
+  type Groups,
+  type Job,
+  type JobContext,
+  type Pass,
+  type Pool,
+  type RankRow,
+  type RankSet,
+  type TargetInfo,
+} from './intake.ts';
+import { findRecord, readAttempts, type Attempt } from './intake_collect.ts';
+import { appPath, contactSheets, intakeCache, makeCopies, sheetDir, sheetsFor } from './intake_images.ts';
 import { asRecord, asString } from './json_fields.ts';
-import { parseFlags } from './run.ts';
+import { appendJsonl, readJsonl } from './jsonl.ts';
+import {
+  INTAKE_METHOD,
+  flagValues,
+  parseFlags,
+  readJsonFile,
+  readRun,
+  requireRunBranch,
+  runDir,
+  type RunScope,
+} from './run.ts';
+import { readAuthored } from './species.ts';
+import type { Verdict } from './verdicts.ts';
 
 /** The record of the intake method: the models, the rule, and the sha256 of each frozen file. */
 export const FROZEN_PATH = 'pipeline/intake/frozen.json';
@@ -65,4 +130,476 @@ export async function intakeFrozen(rest: string[], deps: CliDeps): Promise<numbe
 /** The id that git gives a file with these bytes. */
 function gitBlobId(bytes: Uint8Array): string {
   return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+}
+
+/** Everything that the intake commands read about one run. */
+interface IntakeRun {
+  name: string;
+  dir: string;
+  scope: RunScope;
+  frozen: FrozenRecord;
+  pools: Pool[];
+  verdicts: Verdict[];
+  decided: Decided;
+  reject: Answers;
+  judge: Answers;
+  ranks: RankRow[];
+  costs: CostRow[];
+  codes: Record<string, string>;
+}
+
+const intakeFile = (dir: string, file: string): string => path.join(dir, 'intake', file);
+const jobsFile = (deps: CliDeps, name: string, pass: Pass): string =>
+  path.join(intakeCache(deps.root, name), 'jobs', `${pass}.json`);
+const listFile = (deps: CliDeps, name: string, pass: Pass): string =>
+  path.join(intakeCache(deps.root, name), 'jobs', `${pass}.again.json`);
+
+/** Reads the run, and refuses a run of the old flow (choice 18) and a run on a part that no brief covers. */
+function readIntakeRun(deps: CliDeps, name: string): IntakeRun {
+  requireRunBranch(deps.exec, name);
+  const scope = readRun(deps.root, name);
+  if (scope.intake !== INTAKE_METHOD) {
+    throw new Error(`run ${name} has no intake field, so it keeps the old photo check: photos stage and photos apply.`);
+  }
+  const other = scope.channels.filter((one) => !PARTS.includes(one));
+  if (other.length > 0) {
+    throw new Error(`the intake judges ${PARTS.join(', ')} only, and run ${name} covers ${other.join(', ')}.`);
+  }
+  const dir = runDir(deps.root, name);
+  const frozen = readFrozen(deps.root);
+  const candidates = readJsonl<Candidate>(path.join(dir, 'candidates.jsonl'));
+  const verdicts = readJsonl<Verdict>(path.join(dir, 'verdicts.jsonl'));
+  const answers = readJsonl<AnswerRow>(intakeFile(dir, 'answers.jsonl'));
+  const pools = speciesPools(candidates, scope, targetInfo(deps.root, candidates, scope));
+  if (pools.length === 0) throw new Error(`run ${name} has no photo candidates. Run photos fetch first.`);
+  return {
+    name,
+    dir,
+    scope,
+    frozen,
+    pools,
+    verdicts,
+    decided: decidedOf(verdicts),
+    reject: answersOf(answers, 'reject', frozen),
+    judge: answersOf(answers, 'judge', frozen),
+    ranks: readJsonl<RankRow>(intakeFile(dir, 'ranks.jsonl')),
+    costs: readJsonl<CostRow>(intakeFile(dir, 'costs.jsonl')),
+    codes: readJsonOr<Record<string, string>>(intakeFile(dir, 'codes.json'), {}),
+  };
+}
+
+/** The method record. An agent must not read a brief that the record does not name, so each hash is checked. */
+function readFrozen(root: string): FrozenRecord {
+  const frozen = readJsonFile(path.join(root, ...FROZEN_PATH.split('/'))) as FrozenRecord;
+  for (const [file, want] of Object.entries(frozen.sha256)) {
+    const full = path.join(root, ...file.split('/'));
+    if (!fs.existsSync(full) || sha256Hex(fs.readFileSync(full)) !== want) {
+      throw new Error(`${file} is not the frozen file of ${FROZEN_PATH}.`);
+    }
+  }
+  return frozen;
+}
+
+/** The scientific name and the depth features of each target. A concept target has neither. */
+function targetInfo(root: string, candidates: Candidate[], scope: RunScope): Record<string, TargetInfo> {
+  const ids = readJsonOr<Record<string, { scientific: string }>>(
+    path.join(root, 'pipeline', 'data', 'plants_ids.json'), {});
+  const varieties = new Map<string, string>();
+  for (const record of Object.values(readSpecies(root))) {
+    for (const one of (record.varieties ?? []) as { key: string; name: string }[]) varieties.set(one.key, one.name);
+  }
+  const info: Record<string, TargetInfo> = {};
+  for (const target of targetsIn(candidates, scope)) {
+    if (target.includes('/')) continue;
+    const tree = ids[target]?.scientific ?? varieties.get(target);
+    if (tree === undefined) {
+      if (!candidates.some((one) => one.target === target)) continue;
+      throw new Error(`no scientific name for the target ${target}. Run species list first.`);
+    }
+    info[target] = {
+      tree,
+      depthFeature: (authoredOf(root, target)?.depth_feature ?? {}) as Record<string, string>,
+    };
+  }
+  return info;
+}
+
+function authoredOf(root: string, target: string): Record<string, unknown> | null {
+  if (target.includes('/')) return null;
+  return readAuthored(path.join(root, 'content_src', 'species'), target) as Record<string, unknown> | null;
+}
+
+function passOf(flags: Record<string, string>): Pass {
+  const pass = PASSES.find((one) => one === flags.pass);
+  if (pass === undefined) throw new Error(`--pass takes ${PASSES.join('|')}`);
+  return pass;
+}
+
+function contextOf(deps: CliDeps, run: IntakeRun): JobContext {
+  const copyOf = (code: string): string => appPath(deps.root, run.name, code);
+  const brief = (file: string): string => path.join(deps.root, 'pipeline', 'intake', file);
+  return {
+    frozen: run.frozen,
+    codes: run.codes,
+    appPath: copyOf,
+    judgeBrief: brief(`judge-${run.frozen.variant}.md`),
+    rankBrief: brief('rank.md'),
+    sheets: (set) => sheetsFor(sheetDir(deps.root, run.name, set.cell), codedGroups(set, run.codes)).map((one) => one.file),
+  };
+}
+
+const codedGroups = (set: RankSet, codes: Record<string, string>): Groups =>
+  Object.fromEntries(Object.entries(set.groups).map(([group, ids]) => [group, ids.map((id) => codes[id])]));
+
+const setsOf = (run: IntakeRun): RankSet[] =>
+  rankSets(run.pools, run.reject, run.judge, run.decided, run.scope.channels, run.frozen);
+
+/** Why the pass cannot start, or null. Each pass needs every answer of the pass before it. */
+function notReady(run: IntakeRun, pass: Pass): string | null {
+  if (pass === 'reject') return null;
+  const noReject = run.pools.flatMap((pool) => pool.photos).filter((one) => run.reject[one.id] === undefined).length;
+  if (noReject > 0) return `${noReject} photos have no answer of the reject pass`;
+  if (pass === 'judge') return null;
+  const noJudge = run.pools
+    .flatMap((pool) => passedFilter(pool, run.reject, run.frozen))
+    .filter((one) => run.judge[one.id] === undefined).length;
+  return noJudge > 0 ? `${noJudge} photos have no answer of the judge pass` : null;
+}
+
+const POWO_HOST = 'powo.science.kew.org';
+
+/** The saved POWO files that are missing, one line each (choice 24). */
+function missingPowo(run: IntakeRun, dir: string | null): string[] {
+  const missing: string[] = [];
+  for (const pool of run.pools) {
+    const rows = pool.photos.filter((one) => new URL(one.origin).hostname === POWO_HOST);
+    if (rows.length === 0) continue;
+    if (dir === null) {
+      missing.push(`${pool.target} has POWO photos, so the reject pass needs --powo <dir>`);
+      continue;
+    }
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+    const rowsFile = `${pool.target}-rows.json`;
+    if (!files.includes(rowsFile)) missing.push(`${pool.target}: ${path.join(dir, rowsFile)} is missing`);
+    // The origin of a POWO row names the taxon: .../urn:lsid:ipni.org:names:<IPNI id>/images.
+    const ids = new Set(rows.map((one) => /names:([0-9]+-[0-9]+)/.exec(one.origin)?.[1] ?? '<IPNI id>'));
+    for (const id of ids) {
+      const gallery = `${pool.target}-${id}.html`;
+      if (!files.includes(gallery)) missing.push(`${pool.target}: ${path.join(dir, gallery)} is missing`);
+    }
+  }
+  return missing;
+}
+
+/** A job runs 3 times at most: the first attempt and 2 retries (ruling 8). */
+export const MAX_ATTEMPTS = 3;
+
+/** The jobs of a pass whose last attempt is void, with every void attempt of each. */
+function voidJobs(costs: CostRow[], pass: Pass): Map<string, CostRow[]> {
+  const last = new Map(costs.filter((one) => one.pass === pass).map((one) => [one.job, one]));
+  const open = [...last].filter(([, one]) => !one.counted).map(([label]) => label);
+  return new Map(open.map((label) => [label, costs.filter((one) => one.job === label && !one.counted)]));
+}
+
+/** The jobs to run again: the void ones, and the ones that the last collect did not find in a run. */
+function retryJobs(deps: CliDeps, run: IntakeRun, pass: Pass, context: JobContext): { jobs: Job[]; stopped: string[] } {
+  const open = voidJobs(run.costs, pass);
+  const known = new Map(readJsonOr<Job[]>(jobsFile(deps, run.name, pass), []).map((job) => [job.label, job]));
+  const ids = new Map([...open].map(([label, rows]) => [label, rows[rows.length - 1].candidate_ids]));
+  for (const label of readJsonOr<string[]>(listFile(deps, run.name, pass), [])) {
+    const job = known.get(label);
+    if (job !== undefined && !run.costs.some((one) => one.job === label)) ids.set(label, Object.values(job.codes));
+  }
+  const jobs: Job[] = [];
+  const stopped: string[] = [];
+  const sets = pass === 'rank' ? setsOf(run) : [];
+  for (const [label, photos] of ids) {
+    const rows = open.get(label) ?? [];
+    if (rows.length >= MAX_ATTEMPTS) {
+      stopped.push(`${label} had ${rows.length} void attempts, so it does not run again:`);
+      rows.forEach((row, i) => stopped.push(`  ${i + 1}. ${row.reason ?? 'void'} (run ${row.wf_run})`));
+      continue;
+    }
+    if (pass === 'rank') {
+      const set = sets.find((one) => label === `rank:${one.cell}` || label.startsWith(`rank:${one.cell}:r`));
+      if (set !== undefined) jobs.push(rankJob(set, label, groupLine(run.pools, set, run.judge, run.frozen), context));
+      continue;
+    }
+    const wanted = new Set(photos);
+    const pool = run.pools.find((one) => one.photos.some((photo) => wanted.has(photo.id)));
+    if (pool === undefined) throw new Error(`${label}: the run has none of its photos`);
+    const call = { label, pool, photos: pool.photos.filter((one) => wanted.has(one.id)) };
+    jobs.push(judgeJob(call, pass, context));
+  }
+  return { jobs, stopped };
+}
+
+/** `intake jobs`: writes the workflow script of one pass. The session launches it. */
+export async function intakeJobs(rest: string[], deps: CliDeps): Promise<number> {
+  const name = positional(rest, 'intake jobs <name> --pass reject|judge|rank --out <dir>');
+  const flags = parseFlags(rest.slice(1));
+  const pass = passOf(flags);
+  const out = flagValue(flags, 'out');
+  if (out === null) throw new Error('intake jobs needs --out <dir>, a folder outside the repo');
+  const run = readIntakeRun(deps, name);
+  const wait = notReady(run, pass);
+  if (wait !== null) {
+    console.error(`the ${pass} pass cannot start: ${wait}`);
+    return 1;
+  }
+  const retry = flags.retry === 'true';
+  // A retry sends only photos that an earlier script sent, after this check.
+  if (pass === 'reject' && !retry) {
+    const missing = missingPowo(run, flagValue(flags, 'powo'));
+    for (const line of missing) console.error(line);
+    if (missing.length > 0) return 1;
+  }
+
+  run.codes = assignCodes(run.pools, run.codes);
+  const context = contextOf(deps, run);
+  const sets = pass === 'rank' ? setsOf(run) : [];
+  let jobs: Job[];
+  let stopped: string[] = [];
+  if (retry) {
+    ({ jobs, stopped } = retryJobs(deps, run, pass, context));
+  } else {
+    const open = [...voidJobs(run.costs, pass).keys()];
+    if (open.length > 0) {
+      console.error(`${open.join(', ')} had a void attempt. Run this command with --retry first.`);
+      return 1;
+    }
+    jobs = pass === 'rank'
+      ? rankJobs(run.pools, sets, run.judge, run.ranks, context)
+      : judgeJobs(run.pools, pass, run, context, run.costs.map((one) => one.job));
+  }
+  for (const line of stopped) console.error(line);
+  if (jobs.length === 0) {
+    if (stopped.length > 0) return 1;
+    console.log(`the ${pass} pass has no job to run`);
+    return 0;
+  }
+
+  const cost = estimate(jobs);
+  const spent = run.costs.reduce((sum, one) => sum + one.usd, 0);
+  const ceiling = RANGE.high * runEstimate({ ...run, parts: run.scope.channels });
+  const agents = Object.entries(cost.agents).map(([model, n]) => `${n} ${model}`).join(', ');
+  console.log(`${pass} pass: ${jobs.length} agent${jobs.length === 1 ? '' : 's'} (${agents})`);
+  console.log(`estimate: USD ${usd(cost.usd)} (${usd(cost.low)} to ${usd(cost.high)})`);
+  console.log(`spent so far: USD ${usd(spent)}; ceiling of the run: USD ${usd(ceiling)}`);
+  if (spent + cost.usd > ceiling) {
+    console.error(`stopped: USD ${usd(spent + cost.usd)} would pass the ceiling of USD ${usd(ceiling)}. No script was written.`);
+    return 1;
+  }
+
+  const byId = new Map(run.pools.flatMap((pool) => pool.photos).map((one) => [one.id, one]));
+  const photos = [...new Set(jobs.flatMap((job) => Object.values(job.codes)))].map((id) => byId.get(id) as Candidate);
+  await makeCopies({ root: deps.root, name, photos, codes: run.codes, http: deps.http, resize: deps.resize });
+  for (const job of jobs) {
+    if (job.pass !== 'rank') continue;
+    const dir = sheetDir(deps.root, name, job.cell as string);
+    await contactSheets(dir, job.groups as Groups, context.appPath, deps.compose);
+  }
+
+  writeJson(intakeFile(run.dir, 'codes.json'), run.codes);
+  const all = new Map(readJsonOr<Job[]>(jobsFile(deps, name, pass), []).map((job) => [job.label, job]));
+  for (const job of jobs) all.set(job.label, job);
+  writeJson(jobsFile(deps, name, pass), [...all.values()]);
+  // The next collect says again which jobs did not run.
+  fs.rmSync(listFile(deps, name, pass), { force: true });
+  const folder = path.resolve(deps.root, out);
+  const script = path.join(folder, `${name}-${pass}.js`);
+  writeJson(path.join(folder, `${name}-${pass}.jobs.json`), jobs);
+  fs.writeFileSync(script, renderScript(`intake-${name}-${pass}`, jobs), 'utf8');
+  console.log(`script: ${script}`);
+  return stopped.length > 0 ? 1 : 0;
+}
+
+/** A workflow script, in the form that the eval ran. The meta line must be a plain literal. */
+export function renderScript(name: string, jobs: Job[]): string {
+  const meta = {
+    name,
+    description: `Photo intake agents (${jobs.length})`,
+    phases: [...new Set(jobs.map((job) => job.pass))].map((title) => ({ title })),
+  };
+  const schemas = Object.fromEntries(jobs.map((job) => [job.pass, job.schema]));
+  const slim = jobs.map(({ label, pass, model, effort, prompt }) => ({ label, pass, model, effort, prompt }));
+  return [
+    `export const meta = ${JSON.stringify(meta)}`,
+    `const JOBS = ${JSON.stringify(slim)}`,
+    `const SCHEMAS = ${JSON.stringify(schemas)}`,
+    'const res = await parallel(JOBS.map(j => () => agent(j.prompt, { label: j.label, phase: j.pass, model: j.model, effort: j.effort, schema: SCHEMAS[j.pass] })))',
+    'log(`${res.filter(r => r == null).length} of ${JOBS.length} agents returned nothing`)',
+    'return JOBS.map((j, i) => ({ label: j.label, result: res[i] ?? null }))',
+    '',
+  ].join('\n');
+}
+
+/** `intake collect`: records the answers and the cost of a workflow run, and commits them. */
+export async function intakeCollect(rest: string[], deps: CliDeps): Promise<number> {
+  const name = positional(rest, 'intake collect <name> --pass reject|judge|rank --run <id>');
+  const pass = passOf(parseFlags(rest.slice(1)));
+  const runIds = flagValues(rest, 'run');
+  if (runIds.length === 0) throw new Error('intake collect needs --run <id>');
+  const run = readIntakeRun(deps, name);
+  const jobs = readJsonOr<Job[]>(jobsFile(deps, name, pass), []);
+  if (jobs.length === 0) throw new Error(`no job list of the ${pass} pass. Run intake jobs first, in this checkout.`);
+
+  const seen = new Set(run.costs.map((one) => `${one.wf_run} ${one.agent}`));
+  const fresh: Attempt[] = [];
+  for (const id of runIds) {
+    const { attempts, unknown } = readAttempts(findRecord(deps.projectsDir, id), jobs);
+    if (attempts.length === 0) throw new Error(`run ${id} has no job of the ${pass} pass of ${name}`);
+    if (unknown.length > 0) console.error(`run ${id} also ran ${unknown.join(', ')}, which is not a job of this pass`);
+    fresh.push(...attempts.filter((one) => !seen.has(`${one.runId} ${one.agentId}`)));
+  }
+
+  const at = isoNow(deps);
+  const good = fresh.filter((one) => one.result !== null);
+  if (pass === 'rank') appendJsonl(intakeFile(run.dir, 'ranks.jsonl'), good.map((one) => rankRowOf(one, at)));
+  else appendJsonl(intakeFile(run.dir, 'answers.jsonl'), good.flatMap((one) => answerRowsOf(one, pass, run.frozen, at)));
+  const rows = fresh.map((one) => costRowOf(one, at));
+  appendJsonl(intakeFile(run.dir, 'costs.jsonl'), rows);
+
+  const costs = [...run.costs, ...rows];
+  const total = (list: CostRow[]): number => list.reduce((sum, one) => sum + one.usd, 0);
+  console.log(
+    `${pass} pass: ${good.length} job${good.length === 1 ? '' : 's'} counted, ${fresh.length - good.length} void; USD ${usd(total(rows))}, and USD ${usd(total(costs))} for the run so far`,
+  );
+  const unpriced = fresh.filter((one) => one.usage.unpriced > 0);
+  if (unpriced.length > 0) {
+    console.error(`${unpriced.length} attempts ran a model with no price, so the USD is too low`);
+  }
+  const again: string[] = [];
+  for (const [label, attempts] of voidJobs(costs, pass)) {
+    again.push(label);
+    console.log(`run again: ${label}: ${attempts[attempts.length - 1].reason ?? 'void'}`);
+  }
+  const ran = new Set(costs.map((one) => one.job));
+  for (const job of jobs) {
+    if (ran.has(job.label)) continue;
+    again.push(job.label);
+    console.log(`run again: ${job.label}: the run has no agent for it`);
+  }
+  writeJson(listFile(deps, name, pass), again);
+  if (again.length === 0) console.log('no job to run again');
+  if (rows.length > 0) commitRun(deps, name, `content(${name}): intake ${pass} answers`);
+  return 0;
+}
+
+function answerRowsOf(one: Attempt, pass: 'reject' | 'judge', frozen: FrozenRecord, at: string): AnswerRow[] {
+  const { job } = one;
+  const hashes = frozenHashes(frozen);
+  const results = one.result?.results as ({ key: string } & Answer)[];
+  return results.map(({ key, ...answers }) => ({
+    candidate_id: job.codes[key],
+    pass,
+    model: job.model,
+    effort: job.effort,
+    brief_sha256: hashes.brief,
+    schema_sha256: hashes.schema,
+    job: job.label,
+    wf_run: one.runId,
+    answers,
+    at,
+  }));
+}
+
+function rankRowOf(one: Attempt, at: string): RankRow {
+  const { job } = one;
+  const result = one.result as { orders: Groups; unread: string[]; note?: string };
+  const ids = (groups: Groups): Groups =>
+    Object.fromEntries(Object.entries(groups).map(([group, codes]) => [group, codes.map((code) => job.codes[code])]));
+  return {
+    cell: job.cell as string,
+    target: job.target as string,
+    channel: job.part as string,
+    model: job.model,
+    effort: job.effort,
+    groups: ids(job.groups as Groups),
+    orders: ids(result.orders),
+    unread: (result.unread ?? []).map((code) => job.codes[code]),
+    note: result.note ?? '',
+    job: job.label,
+    wf_run: one.runId,
+    at,
+  };
+}
+
+function costRowOf(one: Attempt, at: string): CostRow {
+  const { job, usage } = one;
+  return {
+    wf_run: one.runId,
+    job: job.label,
+    pass: job.pass,
+    model: job.model,
+    effort: job.effort,
+    photos: Object.keys(job.codes).length,
+    candidate_ids: Object.values(job.codes),
+    agent: one.agentId,
+    input: usage.input,
+    output: usage.output,
+    cache_write: usage.cache_write,
+    cache_read: usage.cache_read,
+    usd: Number(usage.usd.toFixed(6)),
+    seconds: one.seconds,
+    counted: one.reason === null,
+    reason: one.reason,
+    at,
+  };
+}
+
+const usd = (value: number): string => value.toFixed(2);
+
+export interface PicksFile {
+  method: string;
+  cells: CellPicks[];
+}
+
+/** `intake pick`: fills the quota of each cell, and prints what is short. */
+export async function intakePick(rest: string[], deps: CliDeps): Promise<number> {
+  const name = positional(rest, 'intake pick <name> --out <dir>');
+  const flags = parseFlags(rest.slice(1));
+  if (flagValue(flags, 'out') === null) throw new Error('intake pick needs --out <dir>, a folder outside the repo');
+  const run = readIntakeRun(deps, name);
+  const wait = notReady(run, 'rank') ?? rankWait(run);
+  if (wait !== null) {
+    console.error(`intake pick cannot start: ${wait}`);
+    return 1;
+  }
+  const cells = cellsOf(deps, run);
+  const file: PicksFile = { method: run.frozen.method, cells };
+  writeJson(intakeFile(run.dir, 'picks.json'), file);
+  printCells(cells);
+  console.log(`USD ${usd(run.costs.reduce((sum, one) => sum + one.usd, 0))} so far`);
+  console.log(`picks in ${relative(deps.root, intakeFile(run.dir, 'picks.json'))}`);
+  return 0;
+}
+
+function rankWait(run: IntakeRun): string | null {
+  const last = new Map(run.ranks.map((row) => [row.cell, row]));
+  const open = setsOf(run).filter((set) => !rankHolds(set, last.get(set.cell))).map((set) => set.cell);
+  return open.length > 0 ? `the rank pass has not ranked ${open.join(', ')}` : null;
+}
+
+function cellsOf(deps: CliDeps, run: IntakeRun): CellPicks[] {
+  return picks({ ...run, parts: run.scope.channels, quota: (target, part) => quotaOf(authoredOf(deps.root, target), part) });
+}
+
+function printCells(cells: CellPicks[]): void {
+  for (const cell of cells) {
+    const steps = STEPS.map((step) => {
+      const have = cell.approved[step].length + cell.picks[step].length;
+      return `step ${step} ${have}/${cell.quota.slots[step]}`;
+    });
+    const reserves = STEPS.reduce((sum, step) => sum + cell.reserves[step].length, 0);
+    const notes = [
+      `${reserves} reserve${reserves === 1 ? '' : 's'}`,
+      ...(cell.thin_cell === null ? [] : ['a thin-cell photo']),
+      ...(cell.usual_look_short > 0 ? [`${cell.usual_look_short} short of the usual look`] : []),
+    ];
+    console.log(`${cell.cell} (${cell.quota.name}, ${cell.quota.source}): ${steps.join(', ')}; ${notes.join('; ')}`);
+  }
+  const short = cells.reduce((sum, cell) => sum + STEPS.reduce((n, step) => n + cell.short[step], 0), 0);
+  const picked = cells.reduce((sum, cell) => sum + STEPS.reduce((n, step) => n + cell.picks[step].length, 0), 0);
+  console.log(`${picked} picks, ${short} short slots`);
 }

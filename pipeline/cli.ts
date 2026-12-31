@@ -1,7 +1,8 @@
 // The entry point. It builds the real CliDeps and hands the argv to runCommand.
 // Every global the pipeline reads is read here: process.argv, process.env,
-// process.cwd, the clock, fetch, and spawnSync. No lib/ module reads one.
+// process.cwd, the home folder, the clock, fetch, and spawnSync. No lib/ module reads one.
 import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -102,6 +103,7 @@ async function main(): Promise<void> {
     resize: lazyResize,
     chroma: lazyChroma,
     compose: lazyCompose,
+    projectsDir: path.join(os.homedir(), '.claude', 'projects'),
     validate: validateContent,
     cdnBase: CDN_BASE,
     now: () => new Date(),

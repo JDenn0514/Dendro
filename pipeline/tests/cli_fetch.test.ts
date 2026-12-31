@@ -396,6 +396,7 @@ function setup(t: TestContext, routes: Map<string, Route> = new Map(), throwOn?:
     // A colour test sets `deps.chroma = chromaOf` and serves real JPEGs.
     chroma: async () => 100,
     compose: async () => {},
+    projectsDir: '',
     validate: validateContent,
     cdnBase: CDN_BASE,
     now: () => new Date(NOW),

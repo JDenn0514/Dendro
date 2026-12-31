@@ -61,6 +61,7 @@ function setup(t: TestContext) {
     resize: async (bytes) => bytes,
     chroma: async () => 100,
     compose: async () => {},
+    projectsDir: '',
     validate: validateContent,
     cdnBase: 'https://images.dendro.test/',
     now: () => new Date(NOW),

@@ -71,7 +71,7 @@ import {
   asString,
   parseJson as parseJsonBody,
 } from './json_fields.ts';
-import { intakeFrozen } from './intake_commands.ts';
+import { intakeCollect, intakeFrozen, intakeJobs, intakePick } from './intake_commands.ts';
 import type { Compose } from './intake_images.ts';
 import { appendJsonl, readJsonl } from './jsonl.ts';
 import { licenseAllowedAt } from './licenses.ts';
@@ -203,6 +203,8 @@ export interface CliDeps {
   chroma: Chroma;
   /** Draws a contact sheet. `pipeline/cli.ts` loads `sharpCompose` on first use. */
   compose: Compose;
+  /** The folder where Claude Code keeps the records and the transcripts of a session. */
+  projectsDir: string;
   validate: (raw: RawContent) => ValidationResult;
   cdnBase: string;
   now: () => Date;
@@ -253,6 +255,9 @@ const USAGE = `usage: node pipeline/cli.ts <command> [flags]
   data inat-terms
   ids check [--base <ref>]
   intake frozen --base <ref>
+  intake jobs <name> --pass reject|judge|rank --out <dir> [--powo <dir>] [--retry]
+  intake collect <name> --pass reject|judge|rank --run <id> [--run <id> ...]
+  intake pick <name> --out <dir>
 
 A flag name is kebab-case. A csv value splits on commas and each part is trimmed.
 --base names the ref that the append-only check and intake frozen read, and defaults to main.
@@ -1014,6 +1019,9 @@ const COMMANDS: Record<string, Handler> = {
   'species retire': speciesRetire,
   'ids check': idsCheck,
   'intake frozen': intakeFrozen,
+  'intake jobs': intakeJobs,
+  'intake collect': intakeCollect,
+  'intake pick': intakePick,
 };
 
 interface FetchContext {
