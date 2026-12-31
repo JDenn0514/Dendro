@@ -146,11 +146,22 @@ export function renderScript(name, jobs) {
   ].join('\n');
 }
 
-export function writeBriefs() {
-  const checks = extractChecks(fs.readFileSync(path.join(ROOT, '.claude', 'skills', 'photo-check', 'SKILL.md'), 'utf8'));
-  fs.mkdirSync(path.join(EVAL, 'briefs'), { recursive: true });
-  for (const v of ['V1', 'V2']) fs.writeFileSync(path.join(EVAL, 'briefs', `judge-${v}.md`), briefJudge(checks, v));
-  fs.writeFileSync(path.join(EVAL, 'briefs', 'rank.md'), briefRank());
+// Stops before it writes when frozen.json exists and a brief would change: the frozen briefs are a closed
+// record (intake pipeline plan, choice 2), and the photo-check skill that they came from can change.
+export function writeBriefs(evalDir = EVAL, skill = null) {
+  const text = skill ?? fs.readFileSync(path.join(ROOT, '.claude', 'skills', 'photo-check', 'SKILL.md'), 'utf8');
+  const file = name => path.join(evalDir, 'briefs', `${name}.md`);
+  const frozen = fs.existsSync(path.join(evalDir, 'frozen.json'));
+  const stop = why => { throw new Error(`frozen.json exists, and ${why}. The briefs stay as they are.`); };
+  let checks;
+  try { checks = extractChecks(text); } catch (e) { if (frozen) stop(`the briefs cannot be written again: ${e.message}`); throw e; }
+  const briefs = { 'judge-V1': briefJudge(checks, 'V1'), 'judge-V2': briefJudge(checks, 'V2'), rank: briefRank() };
+  if (frozen) {
+    const changed = Object.keys(briefs).filter(n => !fs.existsSync(file(n)) || fs.readFileSync(file(n), 'utf8') !== briefs[n]);
+    if (changed.length) stop(`these briefs would change: ${changed.join(', ')}`);
+  }
+  fs.mkdirSync(path.join(evalDir, 'briefs'), { recursive: true });
+  for (const [name, brief] of Object.entries(briefs)) fs.writeFileSync(file(name), brief);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

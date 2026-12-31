@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { buildJobs, renderScript, tracerPhotos, changedJobs, MODELS } from '../make-workflow.mjs';
+import { buildJobs, renderScript, writeBriefs, tracerPhotos, changedJobs, MODELS } from '../make-workflow.mjs';
 import { SCHEMAS } from '../lib/schemas.mjs';
 import { EVAL } from '../lib/paths.mjs';
 
@@ -254,4 +256,37 @@ test('heldout-rank plan: the cells come from each judge part; R for 3 models, FR
   assert.ok(!jobs.find(j => j.label === 'rank:opus:high:FR:PLRA-leaf').keys.includes('PLRA-03'));
   assert.ok(jobs.every(j => j.set === 'heldout' && j.effort === 'high' && j.schema === 'RANK'));
   assert.throws(() => buildJobs(HPOOL, 'heldout-rank', config), /needs the judge answers/);
+});
+
+// A small skill text that extractChecks accepts. The first words of each check are in REJECT_STARTS (lib/prompts.mjs).
+const skillText = (extra = '') => [
+  '**Reject** when any of these is yes:',
+  ...['You cannot make out it.', 'Leaf: the photo shows a crown.', 'Bark: the camera looks up.', 'Blur smears it.', 'The subject is a dead leaf.', 'A plant name label.', 'Buds, flowers, or catkins.', 'The leaf is from a sucker.', 'The image is black-and-white.', 'Fruit: the main part is gone.'].map((t, i) => `${i + 1}. ${t}${extra}`),
+  '**Escalate** when.', '**Not a fault.** A hand.', '**Hard:** old.', '## The three escalation cases', '1. mismatch.', 'Everything else',
+].join('\n');
+const tempEval = t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'intake-eval-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+const briefFiles = dir => Object.fromEntries(fs.readdirSync(path.join(dir, 'briefs')).sort().map(f => [f, fs.readFileSync(path.join(dir, 'briefs', f), 'utf8')]));
+
+test('writeBriefs writes the three briefs, and writes them again while nothing is frozen', t => {
+  const dir = tempEval(t);
+  writeBriefs(dir, skillText());
+  const first = briefFiles(dir);
+  assert.deepEqual(Object.keys(first), ['judge-V1.md', 'judge-V2.md', 'rank.md']);
+  writeBriefs(dir, skillText(' New words.'));
+  assert.notEqual(briefFiles(dir)['judge-V1.md'], first['judge-V1.md']);
+});
+
+test('writeBriefs throws when frozen.json exists and a brief text differs, and writes nothing', t => {
+  const dir = tempEval(t);
+  writeBriefs(dir, skillText());
+  fs.writeFileSync(path.join(dir, 'frozen.json'), '{}');
+  const before = briefFiles(dir);
+  assert.doesNotThrow(() => writeBriefs(dir, skillText()), 'the same text is no change');
+  assert.throws(() => writeBriefs(dir, skillText(' New words.')), /frozen\.json exists.*judge-V1, judge-V2/);
+  assert.throws(() => writeBriefs(dir, 'a skill with no reject checks'), /frozen\.json exists/);
+  assert.deepEqual(briefFiles(dir), before);
 });

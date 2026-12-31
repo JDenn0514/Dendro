@@ -15,6 +15,26 @@ import {
   type Candidate,
   type SourceKey,
 } from './candidates.ts';
+import {
+  DEFAULT_BASE,
+  MANIFEST_NAME,
+  baseRef,
+  baseResolved,
+  commitRun,
+  contentFile,
+  flagValue,
+  isoNow,
+  lastVerdicts,
+  localBytes,
+  positional,
+  printFailures,
+  readJsonOr,
+  readManifest,
+  readSpecies,
+  relative,
+  sortKeys,
+  writeJson,
+} from './command_support.ts';
 import { categoryUrl, commonsCandidates, parseCategoryListing } from './commons.ts';
 import { SECTION_PAGES, buildSectionTable, loadSectionTable, nextPageUrl, sectionFor } from './fna.ts';
 import { HELD_BACK, heldBackRows, isHeldBack } from './hold_back.ts';
@@ -51,6 +71,7 @@ import {
   asString,
   parseJson as parseJsonBody,
 } from './json_fields.ts';
+import { intakeFrozen } from './intake_commands.ts';
 import { appendJsonl, readJsonl } from './jsonl.ts';
 import { licenseAllowedAt } from './licenses.ts';
 import {
@@ -184,7 +205,7 @@ export interface CliDeps {
   now: () => Date;
 }
 
-type Handler = (rest: string[], deps: CliDeps) => Promise<number>;
+export type Handler = (rest: string[], deps: CliDeps) => Promise<number>;
 
 /** The name every verdict this command writes carries. D11 keeps one writer. */
 export const CHECK_AGENT = 'photo_check_agent';
@@ -228,15 +249,16 @@ const USAGE = `usage: node pipeline/cli.ts <command> [flags]
   data sections
   data inat-terms
   ids check [--base <ref>]
+  intake frozen --base <ref>
 
 A flag name is kebab-case. A csv value splits on commas and each part is trimmed.
---base names the ref the append-only check reads, and defaults to main.
+--base names the ref that the append-only check and intake frozen read, and defaults to main.
 A run command that writes needs HEAD on content/<name>. run init checks it out.
 images retire, images difficulty, and species retire need a content/ branch.
 --refresh works on every command and bypasses the cache for that command.`;
 
 /** A first word that takes a second word. Every other command is one word. */
-const GROUPS: Set<string> = new Set(['run', 'species', 'photos', 'data', 'images', 'ids']);
+const GROUPS: Set<string> = new Set(['run', 'species', 'photos', 'data', 'images', 'ids', 'intake']);
 
 const ADD_REQUIRED: string[] = ['target', 'origin', 'file-url', 'source', 'author', 'license'];
 
@@ -988,6 +1010,7 @@ const COMMANDS: Record<string, Handler> = {
   'images difficulty': imagesDifficulty,
   'species retire': speciesRetire,
   'ids check': idsCheck,
+  'intake frozen': intakeFrozen,
 };
 
 interface FetchContext {
@@ -1228,13 +1251,6 @@ function withNoProfile(
   return rows.sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
-/** D16: every url the run gave up on reaches the reader. */
-function printFailures(deps: CliDeps): void {
-  for (const failure of deps.http.failures) {
-    console.error(`fetch failed: ${failure.status} ${failure.url}: ${failure.message}`);
-  }
-}
-
 function recordFailure(
   http: Http,
   url: string,
@@ -1253,40 +1269,11 @@ function parseJson(http: Http, url: string, result: TextResult, at: string): unk
   return null;
 }
 
-function sortKeys<T>(table: Record<string, T>): Record<string, T> {
-  const sorted: Record<string, T> = {};
-  for (const key of Object.keys(table).sort()) sorted[key] = table[key];
-  return sorted;
-}
-
-function writeJson(file: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-}
-
-function relative(root: string, file: string): string {
-  return path.relative(root, file).split(path.sep).join('/');
-}
-
-function positional(rest: string[], usage: string): string {
-  const value = rest[0];
-  if (value === undefined || value.startsWith('--')) {
-    throw new Error(`usage: node pipeline/cli.ts ${usage}`);
-  }
-  return value;
-}
-
-function isoNow(deps: CliDeps): string {
-  return deps.now().toISOString().replace(/\.\d+Z$/, 'Z');
-}
-
 /** A chroma score with one decimal place, as the refusal and the audit lines print it. */
 function chromaText(score: number): string {
   return score.toFixed(1);
 }
 
-const MANIFEST_NAME = path.join('images', 'manifest.json');
-const DEFAULT_BASE = 'main';
 const IMAGES_RETIRED = 'every approved image was retired';
 const MISSING_FILE = 'the local file is missing';
 const NO_INAT_TAXON = 'no iNat taxon';
@@ -1983,13 +1970,6 @@ async function inatTaxonOf(
   return taxon;
 }
 
-function localBytes(root: string, candidate: Candidate): Uint8Array | null {
-  if (candidate.local === null) return null;
-  const file = path.join(root, candidate.local);
-  if (!fs.existsSync(file)) return null;
-  return fs.readFileSync(file);
-}
-
 /** Prints every message. Returns the result, or null when the set holds an error. */
 function validated(deps: CliDeps, raw: RawContent): ValidationResult | null {
   const result = deps.validate(raw);
@@ -1998,50 +1978,11 @@ function validated(deps: CliDeps, raw: RawContent): ValidationResult | null {
   return result.errors.length === 0 ? result : null;
 }
 
-/**
- * Commits the paths a run writes, only on the run's branch. `photos fetch` can run for an
- * hour, so the branch is read again here. A path that is not on disk is left out, because
- * git fails on a pathspec that matches nothing.
- */
-function commitRun(deps: CliDeps, name: string, message: string): void {
-  requireRunBranch(deps.exec, name);
-  const paths = runPaths(name).filter((one) => fs.existsSync(path.join(deps.root, ...one.split('/'))));
-  gitCommitPaths(deps.exec, message, paths);
-}
-
 function pushBranch(deps: CliDeps, name: string): boolean {
   const result = deps.exec('git', ['push', '-u', 'origin', `content/${name}`]);
   if (result.code === 0) return true;
   console.error(`git push failed with code ${result.code}: ${result.out}`);
   return false;
-}
-
-/**
- * `readPublished` reads four absent files as a first run. `gitShowOf` gives null only when
- * git says the ref does not hold a path, and it throws on a bad ref. A ref that does not
- * resolve still gets its own line here, before any read. Prints the line and returns false
- * when the ref is not a commit.
- */
-function baseResolved(deps: CliDeps, base: string): boolean {
-  const result = deps.exec('git', ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]);
-  if (result.code === 0) return true;
-  console.error(`base ${base} does not resolve to a commit`);
-  return false;
-}
-
-/**
- * The ref that holds the published content. GitHub Actions checks out a pull request
- * without a local main, so the CI step of Task 18 passes --base origin/main.
- */
-function baseRef(flags: Record<string, string>): string {
-  const value = flags.base;
-  return value === undefined || value === 'true' ? DEFAULT_BASE : value;
-}
-
-/** A flag with a real value. `parseFlags` gives a bare flag the value `true`. */
-function flagValue(flags: Record<string, string>, key: string): string | null {
-  const value = flags[key];
-  return value === undefined || value === 'true' ? null : value;
 }
 
 function rawOf(
@@ -2071,33 +2012,9 @@ function contentSetOf(raw: RawContent): ContentSet {
   };
 }
 
-/** The last row for a candidate id wins, so an owner decision beats an agent verdict. */
-function lastVerdicts(verdicts: Verdict[]): Verdict[] {
-  const last = new Map<string, Verdict>();
-  for (const one of verdicts) last.set(one.candidate_id, one);
-  return [...last.values()];
-}
-
-function contentFile(root: string, name: string): string {
-  return path.join(root, 'content', name);
-}
-
-function readSpecies(root: string): Record<string, SpeciesRecord> {
-  return readJsonOr<Record<string, SpeciesRecord>>(contentFile(root, 'species.json'), {});
-}
-
-function readManifest(root: string): ManifestRow[] {
-  return readJsonOr<ManifestRow[]>(contentFile(root, MANIFEST_NAME), []);
-}
-
 /** An authored input the build cannot invent. Its absence is an error, not an empty list. */
 function readContentList<T>(root: string, name: string): T[] {
   const file = contentFile(root, name);
   if (!fs.existsSync(file)) throw new Error(`${relative(root, file)} is missing`);
   return readJsonFile(file) as T[];
-}
-
-function readJsonOr<T>(file: string, fallback: T): T {
-  if (!fs.existsSync(file)) return fallback;
-  return readJsonFile(file) as T;
 }
