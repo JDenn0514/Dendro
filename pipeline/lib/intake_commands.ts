@@ -9,6 +9,7 @@ import {
   commitRun,
   flagValue,
   isoNow,
+  lastVerdicts,
   positional,
   readJsonOr,
   readSpecies,
@@ -32,6 +33,7 @@ import {
   groupLine,
   judgeJob,
   judgeJobs,
+  judgeSteps,
   passedFilter,
   picks,
   quotaOf,
@@ -280,13 +282,17 @@ const codedGroups = (set: RankSet, codes: Record<string, string>): Groups =>
 const setsOf = (run: IntakeRun): RankSet[] =>
   rankSets(run.pools, run.reject, run.judge, run.decided, run.scope.channels, run.frozen);
 
+/** The pools less the photos that a person rejected or escalated by hand. Those need no answer. */
+const openPools = (run: IntakeRun): Pool[] =>
+  run.pools.map((pool) => ({ ...pool, photos: pool.photos.filter((one) => !run.decided.drops.has(one.id)) }));
+
 /** Why the pass cannot start, or null. Each pass needs every answer of the pass before it. */
 function notReady(run: IntakeRun, pass: Pass): string | null {
   if (pass === 'reject') return null;
-  const noReject = run.pools.flatMap((pool) => pool.photos).filter((one) => run.reject[one.id] === undefined).length;
+  const noReject = openPools(run).flatMap((pool) => pool.photos).filter((one) => run.reject[one.id] === undefined).length;
   if (noReject > 0) return `${noReject} photos have no answer of the reject pass`;
   if (pass === 'judge') return null;
-  const noJudge = run.pools
+  const noJudge = openPools(run)
     .flatMap((pool) => passedFilter(pool, run.reject, run.frozen))
     .filter((one) => run.judge[one.id] === undefined).length;
   return noJudge > 0 ? `${noJudge} photos have no answer of the judge pass` : null;
@@ -320,16 +326,30 @@ function missingPowo(run: IntakeRun, dir: string | null): string[] {
 /** A job runs 3 times at most: the first attempt and 2 retries (ruling 8). */
 export const MAX_ATTEMPTS = 3;
 
-/** The jobs of a pass whose last attempt is void, with every void attempt of each. */
-function voidJobs(costs: CostRow[], pass: Pass): Map<string, CostRow[]> {
+/**
+ * The jobs of a pass whose last attempt is void, with every void attempt of each. A job is closed,
+ * and does not run again, when a person rejected or escalated one of its photos by hand, or when
+ * its cell has nothing left to rank. A new job then takes the photos that are left.
+ */
+function voidJobs(run: IntakeRun, costs: CostRow[], pass: Pass): { open: Map<string, CostRow[]>; closed: string[] } {
   const last = new Map(costs.filter((one) => one.pass === pass).map((one) => [one.job, one]));
-  const open = [...last].filter(([, one]) => !one.counted).map(([label]) => label);
-  return new Map(open.map((label) => [label, costs.filter((one) => one.job === label && !one.counted)]));
+  const cells = pass === 'rank' ? setsOf(run).map((set) => set.cell) : [];
+  const open = new Map<string, CostRow[]>();
+  const closed: string[] = [];
+  for (const [label, row] of last) {
+    if (row.counted) continue;
+    const gone = pass === 'rank' && !cells.some((cell) => isRankOf(label, cell));
+    if (gone || row.candidate_ids.some((id) => run.decided.drops.has(id))) closed.push(label);
+    else open.set(label, costs.filter((one) => one.job === label && !one.counted));
+  }
+  return { open, closed };
 }
+
+const isRankOf = (label: string, cell: string): boolean => label === `rank:${cell}` || label.startsWith(`rank:${cell}:r`);
 
 /** The jobs to run again: the void ones, and the ones that the last collect did not find in a run. */
 function retryJobs(deps: CliDeps, run: IntakeRun, pass: Pass, context: JobContext): { jobs: Job[]; stopped: string[] } {
-  const open = voidJobs(run.costs, pass);
+  const { open } = voidJobs(run, run.costs, pass);
   const known = new Map(readJsonOr<Job[]>(jobsFile(deps, run.name, pass), []).map((job) => [job.label, job]));
   const ids = new Map([...open].map(([label, rows]) => [label, rows[rows.length - 1].candidate_ids]));
   for (const label of readJsonOr<string[]>(listFile(deps, run.name, pass), [])) {
@@ -347,7 +367,7 @@ function retryJobs(deps: CliDeps, run: IntakeRun, pass: Pass, context: JobContex
       continue;
     }
     if (pass === 'rank') {
-      const set = sets.find((one) => label === `rank:${one.cell}` || label.startsWith(`rank:${one.cell}:r`));
+      const set = sets.find((one) => isRankOf(label, one.cell));
       if (set !== undefined) jobs.push(rankJob(set, label, groupLine(run.pools, set, run.judge, run.frozen), context));
       continue;
     }
@@ -389,14 +409,14 @@ export async function intakeJobs(rest: string[], deps: CliDeps): Promise<number>
   if (retry) {
     ({ jobs, stopped } = retryJobs(deps, run, pass, context));
   } else {
-    const open = [...voidJobs(run.costs, pass).keys()];
-    if (open.length > 0) {
-      console.error(`${open.join(', ')} had a void attempt. Run this command with --retry first.`);
+    const { open, closed } = voidJobs(run, run.costs, pass);
+    if (open.size > 0) {
+      console.error(`${[...open.keys()].join(', ')} had a void attempt. Run this command with --retry first.`);
       return 1;
     }
     jobs = pass === 'rank'
-      ? rankJobs(run.pools, sets, run.judge, run.ranks, context)
-      : judgeJobs(run.pools, pass, run, context, run.costs.map((one) => one.job));
+      ? rankJobs(run.pools, sets, run.judge, run.ranks, context, closed)
+      : judgeJobs(openPools(run), pass, run, context, run.costs.map((one) => one.job));
   }
   for (const line of stopped) console.error(line);
   if (jobs.length === 0) {
@@ -417,6 +437,8 @@ export async function intakeJobs(rest: string[], deps: CliDeps): Promise<number>
     return 1;
   }
 
+  // The codes come first: a download that fails must not leave copies under codes that can change.
+  writeJson(intakeFile(run.dir, 'codes.json'), run.codes);
   const byId = new Map(run.pools.flatMap((pool) => pool.photos).map((one) => [one.id, one]));
   const photos = [...new Set(jobs.flatMap((job) => Object.values(job.codes)))].map((id) => byId.get(id) as Candidate);
   await makeCopies({ root: deps.root, name, photos, codes: run.codes, http: deps.http, resize: deps.resize });
@@ -426,7 +448,6 @@ export async function intakeJobs(rest: string[], deps: CliDeps): Promise<number>
     await contactSheets(dir, job.groups as Groups, context.appPath, deps.compose);
   }
 
-  writeJson(intakeFile(run.dir, 'codes.json'), run.codes);
   const all = new Map(readJsonOr<Job[]>(jobsFile(deps, name, pass), []).map((job) => [job.label, job]));
   for (const job of jobs) all.set(job.label, job);
   writeJson(jobsFile(deps, name, pass), [...all.values()]);
@@ -496,7 +517,7 @@ export async function intakeCollect(rest: string[], deps: CliDeps): Promise<numb
     console.error(`${unpriced.length} attempts ran a model with no price, so the USD is too low`);
   }
   const again: string[] = [];
-  for (const [label, attempts] of voidJobs(costs, pass)) {
+  for (const [label, attempts] of voidJobs(run, costs, pass).open) {
     again.push(label);
     console.log(`run again: ${label}: ${attempts[attempts.length - 1].reason ?? 'void'}`);
   }
@@ -603,7 +624,8 @@ export async function intakePick(rest: string[], deps: CliDeps): Promise<number>
   }
   const state = ladderState(allAgreements(deps.root), readLadder(deps.root));
   const widen = flags.widen === 'true';
-  const widened = readRows(intakeFile(run.dir, 'agreement.json')).at(-1)?.widened ?? [];
+  const rows = readRows(intakeFile(run.dir, 'agreement.json'));
+  const widened = rows.at(-1)?.widened ?? [];
   if (widen && widened.length === 0) {
     console.error('the last intake check widened no species, so there is nothing to check again');
     return 1;
@@ -613,13 +635,20 @@ export async function intakePick(rest: string[], deps: CliDeps): Promise<number>
   const cells = widen ? all.filter((cell) => widened.includes(cell.target)) : all;
   const at = isoNow(deps);
   const file: PicksFile = {
-    method: run.frozen.method, at, rung, ladder: state.rung, widen, cells, sheet: sheetOf(name, cells, rung, widen),
+    method: run.frozen.method, at, rung, ladder: state.rung, widen, cells, sheet: sheetOf(name, cells, rung, widen, rows),
   };
   writeJson(intakeFile(run.dir, 'picks.json'), file);
   printCells(cells);
   console.log(widen ? `widen: ${widened.join(', ')}` : `rung ${rung}: ${rung === state.rung ? state.why : `--check ${flags.check}`}`);
   console.log(`USD ${usd(run.costs.reduce((sum, one) => sum + one.usd, 0))} so far`);
   console.log(`picks in ${relative(deps.root, intakeFile(run.dir, 'picks.json'))}`);
+  // Also a pick that is not on the sheet: the code can approve that one.
+  const proposed = new Set(cells.flatMap((cell) => STEPS.flatMap((step) => [...cell.picks[step], ...cell.reserves[step]])));
+  const unsure = run.pools.flatMap((pool) => pool.photos)
+    .filter((one) => proposed.has(one.id) && one.identity_match !== true);
+  if (unsure.length > 0) {
+    console.log(`confirm the species on the source page: ${unsure.map((one) => run.codes[one.id]).join(', ')}`);
+  }
   await writeSheet(deps, run, file, path.join(path.resolve(deps.root, out), 'sheet'));
   return 0;
 }
@@ -635,13 +664,20 @@ function checkRung(check: string | undefined, state: LadderState): Rung {
   return rung;
 }
 
-/** How each photo comes onto the sheet: the drawn picks, and the reserves of each cell that has one. */
-function sheetOf(name: string, cells: CellPicks[], rung: Rung, widen: boolean): Record<string, How> {
+/**
+ * How each photo comes onto the sheet: the drawn picks, and the reserves of each cell that has one.
+ * The code never approves a pick of a species that an earlier check of this run widened, or a pick
+ * that the owner answered before. So each one is on the sheet, outside the draw.
+ */
+function sheetOf(name: string, cells: CellPicks[], rung: Rung, widen: boolean, rows: AgreementRow[]): Record<string, How> {
+  const wide = new Set(rows.flatMap((row) => row.widened));
+  const answered = new Set(rows.flatMap((row) => row.answered));
   const items = cells.flatMap((cell) => STEPS.flatMap((step) =>
-    cell.picks[step].map((id) => ({ id, step, thin_cell: cell.thin_cell === id }))));
-  const drawn = widen
-    ? new Map<string, How>(items.map((one) => [one.id, 'widen']))
-    : drawPicks(items, rung, seedOf(name));
+    cell.picks[step].map((id) => ({
+      id, step, thin_cell: cell.thin_cell === id, always: widen || wide.has(cell.target) || answered.has(id),
+    }))));
+  const drawn = drawPicks(items.filter((one) => !one.always), rung, seedOf(name));
+  for (const one of items) if (one.always) drawn.set(one.id, 'widen');
   const sheet: Record<string, How> = {};
   for (const cell of cells) {
     const shown = STEPS.flatMap((step) => cell.picks[step]).filter((id) => drawn.has(id));
@@ -659,7 +695,7 @@ async function writeSheet(deps: CliDeps, run: IntakeRun, file: PicksFile, folder
   const trees = new Map(run.pools.map((pool) => [pool.target, pool.tree ?? pool.target]));
   const sections = sheetSections({ file, codes: run.codes, candidates, judge: run.judge, trees });
   if (sections.length === 0) {
-    console.log('no pick to check, so there is no sheet');
+    console.log('no pick to check, so there is no sheet. Run intake check on a file that holds [], for the rows of the code.');
     return;
   }
   // The copies are in the cache, which another checkout does not have.
@@ -705,6 +741,8 @@ export async function intakeCheck(rest: string[], deps: CliDeps): Promise<number
     return 1;
   }
   if (stopRule(all).fired) {
+    const waiting = lastVerdicts(all).filter((one) => one.verdict === 'escalate');
+    for (const one of waiting) console.error(`${run.codes[one.candidate_id] ?? ''} ${one.candidate_id}: ${one.case}: ${one.note}`);
     console.error(`${stopText(all)}. Nothing written. The owner decides the escalated photos with photos verdict, or changes the source list.`);
     return 1;
   }
@@ -826,15 +864,20 @@ export function intakeReportOf(root: string, input: {
   const { scope } = input;
   const dir = runDir(root, input.name);
   const frozen = readJsonFile(path.join(root, ...FROZEN_PATH.split('/'))) as FrozenRecord;
+  const judge = answersOf(readJsonl<AnswerRow>(intakeFile(dir, 'answers.jsonl')), 'judge', frozen);
+  const steps = new Map(targetsIn(input.candidates, scope).flatMap((target) =>
+    [...judgeSteps(target, input.candidates.filter((one) => one.target === target), judge, frozen.rule)]));
   return intakeReport({
     species: input.rows.filter((one) => GAP_STATUSES.includes(one.status)),
     channelsOf: (symbol) => gapChannels(symbol, scope.channels, scope.concepts),
     verdicts: input.verdicts,
     targetOf: new Map(input.candidates.map((one) => [one.id, one.target])),
-    judge: answersOf(readJsonl<AnswerRow>(intakeFile(dir, 'answers.jsonl')), 'judge', frozen),
+    judge,
     costs: readJsonl<CostRow>(intakeFile(dir, 'costs.jsonl')),
     agreement: readRows(intakeFile(dir, 'agreement.json')),
     codes: readJsonOr<Record<string, string>>(intakeFile(dir, 'codes.json'), {}),
+    // A hand approve has no photo object. It holds the slot that `picks` gives it.
+    stepOf: (id) => steps.get(id)?.step ?? 2,
     quota: (symbol, channel) => quotaOf(authoredOf(root, symbol), channel),
   });
 }

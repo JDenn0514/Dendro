@@ -58,6 +58,18 @@ test('makeCopies writes the 440 px copy of a cached original under its code, onc
   assert.ok(fs.existsSync(appPath(root, 'demo', 'c0001')));
 });
 
+test('makeCopies makes a copy again when its code now names another candidate', async (t) => {
+  const root = temp(t);
+  const [one, two] = [1, 2].map((i) => photo('QUAL', i, { local: `pipeline/cache/commons/${i}.jpg` }));
+  fs.mkdirSync(path.join(root, 'pipeline', 'cache', 'commons'), { recursive: true });
+  for (const row of [one, two]) fs.writeFileSync(path.join(root, row.local as string), row.id);
+  const { http } = httpOf(root, JPEG);
+  const copy = (row: typeof one) => makeCopies({ root, name: 'demo', photos: [row], codes: { [row.id]: 'c0001' }, http, resize });
+  await copy(one);
+  await copy(two);
+  assert.equal(fs.readFileSync(appPath(root, 'demo', 'c0001'), 'utf8'), two.id);
+});
+
 test('a missing original is downloaded again and saved at its path', async (t) => {
   const root = temp(t);
   const local = 'pipeline/cache/commons/gone.jpg';

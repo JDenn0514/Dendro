@@ -572,9 +572,13 @@ export function rankJob(set: RankSet, label: string, line: string | null, contex
   };
 }
 
-/** `rank:<cell>`, and `rank:<cell>:r2` for the next ranking of a cell after a later fetch. */
-export function rankLabel(cell: string, rows: RankRow[]): string {
-  const done = rows.filter((row) => row.cell === cell).length;
+/**
+ * `rank:<cell>`, and `rank:<cell>:r2` for the next ranking of a cell after a later fetch. `closed`
+ * holds the labels of void jobs that do not run again.
+ */
+export function rankLabel(cell: string, rows: RankRow[], closed: string[] = []): string {
+  const own = (label: string): boolean => label === `rank:${cell}` || label.startsWith(`rank:${cell}:r`);
+  const done = rows.filter((row) => row.cell === cell).length + closed.filter(own).length;
   return done === 0 ? `rank:${cell}` : `rank:${cell}:r${done + 1}`;
 }
 
@@ -585,11 +589,12 @@ export function rankJobs(
   judge: Answers,
   rows: RankRow[],
   context: JobContext,
+  closed: string[] = [],
 ): Job[] {
   const last = lastRanks(rows);
   return sets
     .filter((set) => !rankHolds(set, last.get(set.cell)))
-    .map((set) => rankJob(set, rankLabel(set.cell, rows), groupLine(pools, set, judge, context.frozen), context));
+    .map((set) => rankJob(set, rankLabel(set.cell, rows, closed), groupLine(pools, set, judge, context.frozen), context));
 }
 
 export interface Quota {

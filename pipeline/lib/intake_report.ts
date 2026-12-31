@@ -20,7 +20,7 @@ export interface IntakeCell {
   channel: string;
   quota: Quota;
   approved: Record<Step, number>;
-  /** Approved by hand, with no difficulty step. They fill no slot. */
+  /** Approved by hand, with no difficulty step on the row. They count at the judge's step. */
   no_step: number;
   /** The photos at difficulty step 1 that have the usual look. */
   usual_look_step_1: number;
@@ -61,6 +61,8 @@ export function intakeReport(input: {
   costs: CostRow[];
   agreement: AgreementRow[];
   codes: Record<string, string>;
+  /** The judge's difficulty step, for an approve with no photo object. */
+  stepOf: (id: string) => Step;
   quota: (symbol: string, channel: string) => Quota;
 }): IntakeReport {
   const approved = approvedVerdicts(input.verdicts);
@@ -68,7 +70,7 @@ export function intakeReport(input: {
     input.channelsOf(symbol).filter((channel) => PARTS.includes(channel)).map((channel): IntakeCell => {
       const own = approved.filter((one) => one.channel === channel && input.targetOf.get(one.candidate_id) === symbol);
       const usual = own.filter((one) => one.photo?.usual_look === true);
-      const at = (list: Verdict[], step: Step): number => list.filter((one) => one.photo?.step === step).length;
+      const at = (list: Verdict[], step: Step): number => list.filter((one) => (one.photo?.step ?? input.stepOf(one.candidate_id)) === step).length;
       return {
         symbol,
         channel,

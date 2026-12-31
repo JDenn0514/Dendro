@@ -232,6 +232,32 @@ test('a job runs 3 times at most', async (t) => {
   assert.equal(fs.existsSync(h.outDir), false);
 });
 
+test('a photo rejected by hand closes its void job, and the other photos go in a new one', async (t) => {
+  const h = setup(t);
+  await jobs(h, 'reject');
+  playWorkflow(h, 'reject', 'wf_1', good, { 'reject:QUAL:b02': { tools: ['Bash'] } });
+  await collect(h, 'reject', 'wf_1');
+  const [bad, other] = LEAVES.slice(20);
+  assert.equal(await runCommand(['photos', 'verdict', 'demo', '--candidate', bad.id, '--verdict', 'reject', '--note', 'Broken file.'], h.deps), 0, h.err.join(' | '));
+  assert.equal(await jobs(h, 'reject'), 0, h.err.join(' | '));
+  const [job, ...more] = jobsIn(h, 'reject');
+  assert.equal(more.length, 0);
+  assert.notEqual(job.label, 'reject:QUAL:b02');
+  assert.deepEqual(Object.values(job.codes), [other.id]);
+});
+
+test('a download that fails leaves the codes that the finished copies have', async (t) => {
+  const h = setup(t);
+  const { getBytes } = h.deps.http;
+  h.deps.http.getBytes = async (url, ...more) => {
+    if (h.fetched.length === 3) throw new Error('the network is down');
+    return getBytes(url, ...more);
+  };
+  assert.equal(await jobs(h, 'reject'), 1);
+  assert.match(h.err.join('\n'), /the network is down/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h.dir, 'intake', 'codes.json'), 'utf8'))[LEAVES[0].id], 'c0001');
+});
+
 test('intake collect refuses an unknown run and a run of another pass', async (t) => {
   const h = setup(t);
   await jobs(h, 'reject');

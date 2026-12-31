@@ -33,7 +33,7 @@ import { deferredStorage, memoryStorage } from '../lib/storage.ts';
 import type { Verdict } from '../lib/verdicts.ts';
 import type { CostRow } from '../lib/intake.ts';
 import { captureConsole, photoFields } from './helpers.ts';
-import { answer, FROZEN, REPO } from './intake_helpers.ts';
+import { answer, FROZEN, REPO, STEP_ANSWER } from './intake_helpers.ts';
 
 const NOW = '2026-09-22T15:04:00Z';
 const TODAY = '2026-09-22';
@@ -1357,6 +1357,7 @@ test('a build of an intake run writes the photo fields, the quota gaps, and the 
   writeJson(root, 'pipeline/runs/demo/intake/agreement.json', [{
     run: 'demo', sheet: NOW, at: NOW, rung: 1, ladder: 1, widened: [],
     checks: [{ ...checked, candidate_id: leaf.id, keep: true }, { ...checked, candidate_id: bark.id, keep: false }],
+    answered: [],
     flags: [{ candidate_id: leaf.id, note: 'The season is wrong.' }],
   }]);
 
@@ -1389,6 +1390,25 @@ test('a build of an intake run writes the photo fields, the quota gaps, and the 
     '| QUGA | leaf | 1 | 1 | 3 | summer 1 | one leaf, upper side 1 |',
     '- c0001: The season is wrong.',
   ]) assert.ok(text.includes(line), line);
+});
+
+test('an approve by hand with no difficulty step counts at the step of the judge', async (t) => {
+  const { root, deps, err } = setup(t);
+  const [leaf] = CANDIDATES;
+  seed(root, {
+    intake: true,
+    verdicts: [{ candidate_id: leaf.id, verdict: 'approve', channel: 'leaf', tags: [], case: null, note: 'Clear.', checked_by: 'owner', checked_at: NOW }],
+  });
+  fs.mkdirSync(path.join(root, 'pipeline/intake'), { recursive: true });
+  fs.copyFileSync(path.join(REPO, 'pipeline/intake/frozen.json'), path.join(root, 'pipeline/intake/frozen.json'));
+  writeJsonl(path.join(runDir(root, 'demo'), 'intake', 'answers.jsonl'), [{
+    candidate_id: leaf.id, pass: 'judge', model: FROZEN.models.judge, effort: FROZEN.effort, job: '', wf_run: '', at: NOW,
+    answers: answer('leaf', STEP_ANSWER[3]),
+    brief_sha256: FROZEN.sha256['pipeline/intake/judge-V1.md'], schema_sha256: FROZEN.sha256['pipeline/intake/schemas.mjs'],
+  }]);
+  assert.equal(await runCommand(['build', 'demo'], deps), 0, err.join(' | '));
+  const gap = buildOf(root).gaps.find((one) => one.channel === 'leaf' && one.step === 3);
+  assert.deepEqual([gap?.count, gap?.quota], [1, 2]);
 });
 
 // ---- The audit files.

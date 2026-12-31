@@ -98,7 +98,13 @@ export async function appCopy(bytes: Uint8Array, out: string, resize: Resize, la
   fs.writeFileSync(out, copy);
 }
 
-/** Makes each copy that is not there yet. The first failure throws. */
+/** `app/ids.json`: which candidate each copy shows. The agents never read it. */
+const copyIds = (root: string, name: string): string => path.join(intakeCache(root, name), 'app', 'ids.json');
+
+/**
+ * Makes each copy that is not there yet. A copy under the code of another candidate, such as one of
+ * an earlier run with the same name, is made again. The first failure throws.
+ */
 export async function makeCopies(input: {
   root: string;
   name: string;
@@ -108,11 +114,16 @@ export async function makeCopies(input: {
   resize: Resize;
 }): Promise<void> {
   const { root, name, http, resize } = input;
+  const file = copyIds(root, name);
+  const ids: Record<string, string> = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   for (const photo of input.photos) {
     if (downloadFailed(photo)) throw new Error(`candidate ${photo.id} has no photo: its download failed`);
-    const out = appPath(root, name, input.codes[photo.id]);
-    if (fs.existsSync(out)) continue;
+    const code = input.codes[photo.id];
+    const out = appPath(root, name, code);
+    if (fs.existsSync(out) && ids[code] === photo.id) continue;
     await appCopy(await originalBytes(root, photo, http), out, resize, photo.id);
+    ids[code] = photo.id;
+    fs.writeFileSync(file, JSON.stringify(ids), 'utf8');
   }
 }
 

@@ -38,7 +38,7 @@ function runRow(n: number, kept: number, over: Partial<AgreementRow> = {}): Agre
   const day = over.at ?? '2026-12-01T00:00:00Z';
   const checks = ([1, 2] as Step[]).flatMap((step) =>
     Array.from({ length: n }, (_, i) => check(`${step}-${i}`, step, i < kept)));
-  return { run: `run-${day}`, sheet: day, at: day, rung: 1, ladder: 1, widened: [], checks, flags: [], ...over };
+  return { run: `run-${day}`, sheet: day, at: day, rung: 1, ladder: 1, widened: [], checks, flags: [], answered: [], ...over };
 }
 const at = (day: number, ladder: Rung = 1): Partial<AgreementRow> =>
   ({ at: `2026-12-0${day}T00:00:00Z`, ladder, rung: ladder });

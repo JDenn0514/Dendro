@@ -16,7 +16,10 @@ export interface LadderConfig {
   rung: Rung | null;
 }
 
-/** How a photo came onto the sheet. */
+/**
+ * How a photo came onto the sheet. `widen` is a pick that is there on purpose, not by a draw: its
+ * species has a dropped pick, or the owner answered it before and it had no slot.
+ */
 export type How = 'all' | 'census' | 'draw' | 'widen' | 'reserve';
 
 /** The owner's answer on one pick, with what Haiku said of it in the reject pass. */
@@ -49,6 +52,8 @@ export interface AgreementRow {
   widened: string[];
   checks: AgreementCheck[];
   flags: { candidate_id: string; note: string }[];
+  /** Every photo with an answer, the reserves too. */
+  answered: string[];
 }
 
 export interface DrawItem {

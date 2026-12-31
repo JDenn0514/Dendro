@@ -187,6 +187,7 @@ test('an escalation of the judge waits for the owner, and too many stop the chec
     await pick(bad);
     assert.equal(await check(bad, exportFile(bad)), 1);
     assert.match(bad.err.join('\n'), /stop rule fired\. Nothing written/);
+    assert.match(bad.err.join('\n'), /^c0001 \S+: quality: /m);
     assert.equal(fs.existsSync(path.join(bad.dir, 'verdicts.jsonl')), false);
   });
 });
@@ -224,6 +225,51 @@ test('rung 3: a drop widens its species, and the code approves the unchecked pic
   assert.deepEqual(rows.map((row) => [...new Set(row.checks.map((one) => one.how))]), [['draw'], ['widen']]);
   const owned = new Set(verdicts(h).filter((one) => one.checked_by === 'owner').map((one) => one.candidate_id));
   assert.ok(unseen.every((id) => owned.has(id)));
+});
+
+test('rung 3: a later pick puts the picks of a widened species, and the answered picks, on the sheet', async (t) => {
+  const species = ['QUAL', 'QURU', 'PLRA', 'QULA', 'QUAU'];
+  const { h } = setup(t, species, 5);
+  setLadder(h.root, { rung: 3 });
+  await pick(h);
+  const first = picksOf(h);
+  const picked = (file: PicksFile, target: string): string[] =>
+    file.cells.filter((cell) => cell.target === target).flatMap((cell) => Object.values(cell.picks).flat());
+  const wide = species.find((one) => picked(first, one).some((id) => first.sheet[id]) && picked(first, one).some((id) => !first.sheet[id])) as string;
+  const drop = picked(first, wide).find((id) => first.sheet[id]) as string;
+  // Its new step is full, so this kept pick gets no row, and the next pick proposes it again.
+  // The reserves have no answer, so none takes its slot.
+  const cell = first.cells.find((one) => one.target !== wide && one.picks[2].some((id) => first.sheet[id]));
+  const moved = cell?.picks[2].find((id) => first.sheet[id]) as string;
+  const reserves = Object.fromEntries((cell?.reserves[2] ?? []).map((id) => [id, null]));
+  const file = exportFile(h, { ...reserves, [drop]: DROP, [moved]: { verdict: 'keep', step: 1 } });
+  assert.equal(await check(h, file), 0, h.err.join(' | '));
+  assert.equal(verdicts(h).some((one) => one.candidate_id === moved), false);
+
+  h.deps.now = () => new Date('2026-12-01T11:00:00Z');
+  assert.equal(await pick(h), 0, h.err.join(' | '));
+  const second = picksOf(h);
+  for (const id of picked(second, wide)) assert.equal(second.sheet[id], 'widen', id);
+  assert.equal(second.sheet[moved], 'widen');
+});
+
+test('intake pick lists each pick and reserve whose species the CLI did not confirm', async (t) => {
+  const { h, ids: [ids] } = setup(t, ['QUAL'], 5);
+  const file = path.join(h.dir, 'candidates.jsonl');
+  writeJsonl(file, readJsonl<Record<string, unknown>>(file).map((one) =>
+    ({ ...one, identity_match: one.id === ids[1] ? null : one.id === ids[2] ? false : true })));
+  assert.equal(await pick(h), 0, h.err.join(' | '));
+  assert.ok(h.out.includes('confirm the species on the source page: c0002, c0003'), h.out.join(' | '));
+});
+
+test('an export of [] records the rows of the code when no sheet was made', async (t) => {
+  const { h, ids: [ids] } = setup(t, ['QUAL'], 1, (judge, own) => {
+    for (const id of own.slice(0, 3)) judge[id].reject = ['hybrid'];
+  });
+  assert.equal(await pick(h), 0, h.err.join(' | '));
+  assert.ok(h.out.some((line) => line.startsWith('no pick to check')));
+  assert.equal(await check(h, exportFile(h)), 0, h.err.join(' | '));
+  assert.deepEqual(verdicts(h).map((one) => `${one.verdict} ${one.checked_by}`), Array(ids.length).fill('reject intake'));
 });
 
 test('--check names more photos than the ladder asks for, and never fewer', async (t) => {

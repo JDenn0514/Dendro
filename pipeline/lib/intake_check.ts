@@ -260,6 +260,7 @@ function agreementRow(input: Parameters<typeof checkResult>[0], widened: string[
   const { file, checks, frozen } = input;
   const row: AgreementRow = {
     run: input.run, sheet: file.at, at: input.at, rung: file.rung, ladder: file.ladder, widened, checks: [], flags: [],
+    answered: [...checks.keys()],
   };
   const haiku = new Map(input.pools.map((pool) =>
     [pool.target, judgeSteps(pool.target, pool.photos, input.reject, frozen.rule)]));
