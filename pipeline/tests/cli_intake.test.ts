@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { SCHEMAS } from '../intake/schemas.mjs';
 import { runCommand } from '../lib/commands.ts';
 import type { Answer, AnswerRow, CostRow, RankRow } from '../lib/intake.ts';
 import type { PicksFile } from '../lib/intake_check.ts';
@@ -291,6 +292,20 @@ test('a download that fails leaves the codes that the finished copies have', asy
   assert.equal(await jobs(h, 'reject'), 1);
   assert.match(h.err.join('\n'), /the network is down/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(h.dir, 'intake', 'codes.json'), 'utf8'))[LEAVES[0].id], 'c0001');
+});
+
+test('each judging agent must answer for each photo of its call, and the schema is else the frozen one', async (t) => {
+  const h = setup(t);
+  await jobs(h, 'reject');
+  const list = jobsIn(h, 'reject');
+  const results = list.map((job) => (job.schema.properties as { results: Record<string, unknown> }).results);
+  assert.deepEqual(results.map((one) => [one.minItems, one.maxItems]), [[20, 20], [2, 2]]);
+  for (const [i, job] of list.entries()) {
+    const { minItems, maxItems, ...rest } = results[i];
+    assert.deepEqual({ ...job.schema, properties: { results: rest } }, JSON.parse(JSON.stringify(SCHEMAS.JUDGE)));
+  }
+  // The script holds the schemas that the agents get.
+  assert.match(fs.readFileSync(script(h, 'reject'), 'utf8'), /"?minItems"?: ?2\b/);
 });
 
 test('intake collect refuses an unknown run and a run of another pass', async (t) => {

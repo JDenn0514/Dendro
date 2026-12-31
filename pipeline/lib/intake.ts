@@ -503,6 +503,15 @@ export function judgeCalls(
   return calls;
 }
 
+/**
+ * The frozen judge schema, with the count of the photos of one call. The tool then refuses an answer
+ * that leaves a photo out, and the agent corrects it (docs/decisions/2026-12-31-intake-answer-count.md).
+ */
+function judgeSchema(count: number): Record<string, unknown> {
+  const { results } = SCHEMAS.JUDGE.properties;
+  return { ...SCHEMAS.JUDGE, properties: { results: { ...results, minItems: count, maxItems: count } } };
+}
+
 export function judgeJob(call: JudgeCall, pass: 'reject' | 'judge', context: JobContext): Job {
   const { frozen, codes } = context;
   const number = Number(call.label.slice(call.label.lastIndexOf(':b') + 2));
@@ -523,7 +532,7 @@ export function judgeJob(call: JudgeCall, pass: 'reject' | 'judge', context: Job
     effort: frozen.effort,
     codes: Object.fromEntries(call.photos.map((one) => [codes[one.id], one.id])),
     prompt: promptJudge(shown, context.judgeBrief),
-    schema: SCHEMAS.JUDGE,
+    schema: judgeSchema(call.photos.length),
   };
 }
 
