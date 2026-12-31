@@ -46,7 +46,8 @@ Steps 1 to 3 each run one pass, `<pass>`, in this order:
    2 to 4 again.
 
 A pass is **done** when `intake collect` prints `no job to run again`. When `intake jobs` exits
-1, stop and send the owner what it printed.
+1, stop and send the owner what it printed. When a job had its last attempt, the owner can name a
+photo of it to reject by hand (**The rows**). The other photos then go in a new job.
 
 ## The steps
 
@@ -85,15 +86,16 @@ A pass is **done** when `intake collect` prints `no job to run again`. When `int
   check is done.
 
 - [ ] **Step 6: Check.** Export the `checks` collection of each page to the scratchpad, as one
-  JSON file or one `<code>.json` for each document. Then run, with one `--from` for each page:
+  JSON file or one `<code>.json` for each document. When `intake pick` made no sheet, the export
+  is a file that holds `[]`: the check then records the rows of the code. Run, with one `--from` for each page:
 
   ```bash
   node pipeline/cli.ts intake check <name> --from <export>
   ```
 
   A bad file writes nothing: the command names each photo code. Ask the owner about a pick with
-  no answer. When the stop rule fires, stop and tell the owner the three numbers: judged,
-  escalated, and the percentage. Done when it exits 0.
+  no answer. When the stop rule fires, stop and send the owner what it printed: the
+  escalated photos, and the numbers. Done when it exits 0.
 
 - [ ] **Step 7: Widen.** When `intake check` prints widened species, run
   `intake pick <name> --widen --out <out>`, and do steps 5 and 6 on that sheet. Done when
@@ -111,6 +113,14 @@ from its row in `candidates.jsonl`. `intake/picks.json` names them by candidate 
 ```bash
 node pipeline/cli.ts photos verdict <name> --candidate <id> --verdict <reject|escalate> [--case <case>] --note "<text>"
 ```
+
+**Identity.** `intake pick` lists the picks and reserves whose species the CLI did not confirm
+(`identity_match` is `null` or `false`). Open the source page at `origin` of each one, except a
+Kew POWO row (below), and read the species that it names. A variety or a subspecies of the target's own species matches. When the page names
+another species, or names none, escalate with `--case mismatch`. Eligible pages are iNaturalist
+at research grade, USDA PLANTS, the US Forest Service, NRCS, a species-level category of
+Wikimedia Commons, and a university or garden collection that names the species. When a page or a
+caption plainly names another species than the row, escalate it too.
 
 **Duplicates.** Look at the photos of each cell. When two of one target show the same image
 (one photo on two sources, or a crop or a resize), keep the row of the source that comes first
