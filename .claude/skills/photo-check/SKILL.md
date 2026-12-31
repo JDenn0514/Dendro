@@ -98,7 +98,8 @@ photo of it to reject by hand (**The rows**). The other photos then go in a new 
   escalated photos, and the numbers. Done when it exits 0.
 
 - [ ] **Step 7: Widen.** When `intake check` prints widened species, run
-  `intake pick <name> --widen --out <out>`, and do steps 5 and 6 on that sheet. Done when
+  `intake pick <name> --widen --out <out>`. Check the row of each new pick and reserve (**The
+  rows**), as in step 4, and then do steps 5 and 6 on that sheet. Done when
   `intake check` prints `no species widened`, or the owner says to leave those cells short.
 
 Too few photos is better than bad photos. A short cell stays short, and the next fetch fills
@@ -119,7 +120,8 @@ node pipeline/cli.ts photos verdict <name> --candidate <id> --verdict <reject|es
 Kew POWO row (below), and read the species that it names. A variety or a subspecies of the target's own species matches. When the page names
 another species, or names none, escalate with `--case mismatch`. Eligible pages are iNaturalist
 at research grade, USDA PLANTS, the US Forest Service, NRCS, a species-level category of
-Wikimedia Commons, and a university or garden collection that names the species. When a page or a
+Wikimedia Commons, Bioimages, Trees and Shrubs Online, wildflower.org, Virginia Tech Dendrology,
+and a university collection that names the species. When a page or a
 caption plainly names another species than the row, escalate it too.
 
 **Duplicates.** Look at the photos of each cell. When two of one target show the same image

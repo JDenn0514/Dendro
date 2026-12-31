@@ -282,9 +282,12 @@ const codedGroups = (set: RankSet, codes: Record<string, string>): Groups =>
 const setsOf = (run: IntakeRun): RankSet[] =>
   rankSets(run.pools, run.reject, run.judge, run.decided, run.scope.channels, run.frozen);
 
-/** The pools less the photos that a person rejected or escalated by hand. Those need no answer. */
+/** A photo with a verdict by hand, or an approve. It needs no answer of a judge. */
+const isRuled = ({ decided }: IntakeRun, id: string): boolean => decided.drops.has(id) || decided.approved.has(id);
+
+/** The pools less the photos that need no answer. */
 const openPools = (run: IntakeRun): Pool[] =>
-  run.pools.map((pool) => ({ ...pool, photos: pool.photos.filter((one) => !run.decided.drops.has(one.id)) }));
+  run.pools.map((pool) => ({ ...pool, photos: pool.photos.filter((one) => !isRuled(run, one.id)) }));
 
 /** Why the pass cannot start, or null. Each pass needs every answer of the pass before it. */
 function notReady(run: IntakeRun, pass: Pass): string | null {
@@ -328,18 +331,25 @@ export const MAX_ATTEMPTS = 3;
 
 /**
  * The jobs of a pass whose last attempt is void, with every void attempt of each. A job is closed,
- * and does not run again, when a person rejected or escalated one of its photos by hand, or when
- * its cell has nothing left to rank. A new job then takes the photos that are left.
+ * and does not run again, when a person gave a verdict on one of its photos by hand. A rank job is
+ * also closed when its cell has nothing left to rank, or a later job ranked it. An approve does not
+ * close a rank job, because an approved photo stays in the ranking. A new job then takes the photos
+ * that are left.
  */
 function voidJobs(run: IntakeRun, costs: CostRow[], pass: Pass): { open: Map<string, CostRow[]>; closed: string[] } {
   const last = new Map(costs.filter((one) => one.pass === pass).map((one) => [one.job, one]));
   const cells = pass === 'rank' ? setsOf(run).map((set) => set.cell) : [];
   const open = new Map<string, CostRow[]>();
   const closed: string[] = [];
+  const isClosed = (label: string, row: CostRow): boolean => {
+    if (pass !== 'rank') return row.candidate_ids.some((id) => isRuled(run, id));
+    const cell = cells.find((one) => isRankOf(label, one));
+    if (cell === undefined || row.candidate_ids.some((id) => run.decided.drops.has(id))) return true;
+    return costs.slice(costs.indexOf(row)).some((one) => one.counted && isRankOf(one.job, cell));
+  };
   for (const [label, row] of last) {
     if (row.counted) continue;
-    const gone = pass === 'rank' && !cells.some((cell) => isRankOf(label, cell));
-    if (gone || row.candidate_ids.some((id) => run.decided.drops.has(id))) closed.push(label);
+    if (isClosed(label, row)) closed.push(label);
     else open.set(label, costs.filter((one) => one.job === label && !one.counted));
   }
   return { open, closed };

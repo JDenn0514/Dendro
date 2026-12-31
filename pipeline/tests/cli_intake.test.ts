@@ -244,6 +244,14 @@ test('a photo rejected by hand closes its void job, and the other photos go in a
   assert.equal(more.length, 0);
   assert.notEqual(job.label, 'reject:QUAL:b02');
   assert.deepEqual(Object.values(job.codes), [other.id]);
+
+  playWorkflow(h, 'reject', 'wf_2', good);
+  assert.equal(await collect(h, 'reject', 'wf_2'), 0, h.err.join(' | '));
+  assert.equal(await runCommand(['photos', 'verdict', 'demo', '--candidate', bad.id, '--verdict', 'approve', '--channel', 'leaf', '--note', 'Good after all.'], h.deps), 0, h.err.join(' | '));
+  h.err.length = 0;
+  assert.equal(await jobs(h, 'reject'), 0, h.err.join(' | '));
+  assert.ok(h.out.includes('the reject pass has no job to run'));
+  assert.equal(await jobs(h, 'judge'), 0, h.err.join(' | '));
 });
 
 test('a download that fails leaves the codes that the finished copies have', async (t) => {
