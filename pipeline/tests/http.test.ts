@@ -8,6 +8,7 @@ import {
   CACHE_DAYS,
   DAY_MS,
   HOST_GROUP,
+  LOST_HOST_MS,
   MAX_IN_FLIGHT,
   MAX_RETRIES,
   MS_PER_SECOND,
@@ -220,6 +221,61 @@ test('a 429 on every attempt stops after the retry cap and records one failure',
   assert.equal(http.failures.length, 1);
   assert.equal(http.failures[0].status, 429);
   assert.equal(http.failures[0].message, 'http 429');
+});
+
+test('a long Retry-After closes the host until then, with no wait, and leaves the other hosts open', async (t) => {
+  const clock = makeClock();
+  const fake = makeFetch(clock, [
+    { status: 429, headers: { 'Retry-After': '600' } },
+    { body: 'the API' },
+    { body: 'open again' },
+  ]);
+  const lines: string[] = [];
+  const http = createHttp({
+    cacheDir: tmpCacheDir(t), fetchImpl: fake.impl, now: clock.now, sleep: clock.sleep,
+    log: (line) => { lines.push(line); },
+  });
+  const first = await http.getBytes(UPLOAD);
+  assert.deepEqual([first.status, first.error], [429, 'http 429, Retry-After 600 s']);
+  const second = await http.getBytes(`${UPLOAD}?2`);
+  assert.equal(second.ok, false);
+  assert.match(second.error ?? '', /^skipped until 1970-01-01T00:10:00\.000Z: http 429/);
+  assert.equal(fake.calls.length, 1);
+  assert.deepEqual(clock.sleeps, []);
+  assert.equal(http.failures.length, 2);
+  assert.deepEqual(lines, [
+    'upload.wikimedia.org: http 429, Retry-After 600 s. Its requests are skipped until 1970-01-01T00:10:00.000Z.',
+  ]);
+
+  assert.equal((await http.getText(COMMONS)).body, 'the API');
+  clock.advance(600 * MS_PER_SECOND);
+  assert.equal((await http.getBytes(`${UPLOAD}?2`)).ok, true);
+});
+
+test('a request that waits for its turn is skipped when its host closes', async (t) => {
+  const clock = makeClock();
+  const fake = makeFetch(clock, [{ status: 429, headers: { 'Retry-After': '600' } }]);
+  const http = createHttp({
+    cacheDir: tmpCacheDir(t), fetchImpl: fake.impl, now: clock.now, sleep: clock.sleep,
+  });
+  const [, second] = await Promise.all([http.getText(INAT), http.getText(`${INAT}&page=2`)]);
+  assert.match(second.error ?? '', /^skipped until/);
+  assert.equal(fake.calls.length, 1);
+});
+
+test('two requests in a row with no connection close the host for a time', async (t) => {
+  const clock = makeClock();
+  const queue: Queued[] = Array.from({ length: 2 * (MAX_RETRIES + 1) }, () => ({ throws: 'fetch failed' }));
+  const fake = makeFetch(clock, [...queue, { body: 'back' }]);
+  const http = createHttp({
+    cacheDir: tmpCacheDir(t), fetchImpl: fake.impl, now: clock.now, sleep: clock.sleep,
+  });
+  assert.equal((await http.getText(INAT)).error, 'fetch failed');
+  assert.equal((await http.getText(`${INAT}&page=2`)).error, 'fetch failed');
+  assert.match((await http.getText(`${INAT}&page=3`)).error ?? '', /^skipped until .*: no connection \(fetch failed\)$/);
+  assert.equal(fake.calls.length, 2 * (MAX_RETRIES + 1));
+  clock.advance(LOST_HOST_MS);
+  assert.equal((await http.getText(`${INAT}&page=3`)).body, 'back');
 });
 
 test('a 500 retries with doubling waits, then records one failure', async (t) => {

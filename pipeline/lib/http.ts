@@ -13,6 +13,7 @@ export const USER_AGENT = `dendro-pipeline/${VERSION} (${CONTACT_URL})`;
  */
 export const HOST_GROUP: Record<string, string> = {
   'upload.wikimedia.org': 'commons.wikimedia.org',
+  'thumb.wikimedia.org': 'commons.wikimedia.org',
   'static.inaturalist.org': 'api.inaturalist.org',
   'inaturalist-open-data.s3.amazonaws.com': 'api.inaturalist.org',
   'plants.sc.egov.usda.gov': 'plantsservices.sc.egov.usda.gov',
@@ -71,6 +72,11 @@ export const DAY_MS = 86400000;
 export const MAX_RETRIES = 3;
 export const BACKOFF_BASE_MS = 2000;
 export const NO_RETRY_AFTER_MS = 30000;
+/** The longest `Retry-After` that a request waits for. A longer one closes the host until then. */
+export const MAX_RETRY_AFTER_MS = 60000;
+/** This many requests in a row with no connection, each after its retries, close the host. */
+export const MAX_LOST = 2;
+export const LOST_HOST_MS = 600000;
 export const DEFAULT_RATE_PER_SECOND = 1;
 export const DEFAULT_MAX_IN_FLIGHT = 1;
 export const DEFAULT_CACHE_DAYS = 7;
@@ -101,6 +107,8 @@ export interface HttpOptions {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   refresh?: boolean;
+  /** Gets one line each time a host closes. */
+  log?: (line: string) => void;
 }
 export interface Http {
   getText(url: string): Promise<TextResult>;
@@ -195,6 +203,32 @@ export function createHttp(options: HttpOptions): Http {
   const refresh = options.refresh === true;
   const failures: HttpFailure[] = [];
   const gates = new Map<string, HostGate>();
+  // By real host: a file host that is closed says nothing about the API of its group.
+  const closed = new Map<string, { until: number; why: string }>();
+  const lost = new Map<string, number>();
+
+  function closeHost(host: string, ms: number, why: string): void {
+    const until = now() + ms;
+    closed.set(host, { until, why });
+    options.log?.(`${host}: ${why}. Its requests are skipped until ${new Date(until).toISOString()}.`);
+  }
+
+  /** The answer for a request to a closed host, or null when the host is open. */
+  function skipped(host: string): Attempt | null {
+    const found = closed.get(host);
+    if (found === undefined || now() >= found.until) return null;
+    const error = `skipped until ${new Date(found.until).toISOString()}: ${found.why}`;
+    return { sent: { res: null, status: 0, error }, retryable: false, waitMs: 0 };
+  }
+
+  /** Counts the requests in a row that got no connection, and closes the host at the limit. */
+  function countLost(host: string, why: string): void {
+    const count = (lost.get(host) ?? 0) + 1;
+    lost.set(host, count);
+    if (count < MAX_LOST) return;
+    lost.delete(host);
+    closeHost(host, LOST_HOST_MS, `no connection (${why})`);
+  }
 
   function gateFor(group: string): HostGate {
     const found = gates.get(group);
@@ -247,10 +281,19 @@ export function createHttp(options: HttpOptions): Http {
   }
 
   async function attemptOnce(url: string, init: RequestInit, attempt: number): Promise<Attempt> {
-    const group = groupOf(hostOf(url));
+    const host = hostOf(url);
+    const group = groupOf(host);
     let res: Response | null = null;
     let thrown = '';
+    const before = skipped(host);
+    if (before !== null) return before;
     await acquire(group);
+    // The host can close while this request waits for its turn.
+    const after = skipped(host);
+    if (after !== null) {
+      release(group);
+      return after;
+    }
     try {
       res = await fetchImpl(url, init);
     } catch (err) {
@@ -265,6 +308,7 @@ export function createHttp(options: HttpOptions): Http {
         waitMs: backoffMs(attempt),
       };
     }
+    lost.delete(host);
     const status = res.status;
     if (status < 400) {
       return { sent: { res, status, error: null }, retryable: false, waitMs: 0 };
@@ -293,7 +337,16 @@ export function createHttp(options: HttpOptions): Http {
     let attempt = 0;
     for (;;) {
       const tried = await attemptOnce(url, init, attempt);
-      if (!tried.retryable || attempt === MAX_RETRIES) return tried.sent;
+      if (!tried.retryable) return tried.sent;
+      if (tried.waitMs > MAX_RETRY_AFTER_MS) {
+        const why = `${tried.sent.error}, Retry-After ${tried.waitMs / MS_PER_SECOND} s`;
+        closeHost(hostOf(url), tried.waitMs, why);
+        return { res: null, status: tried.sent.status, error: why };
+      }
+      if (attempt === MAX_RETRIES) {
+        if (tried.sent.status === 0) countLost(hostOf(url), tried.sent.error ?? '');
+        return tried.sent;
+      }
       await sleep(tried.waitMs);
       attempt += 1;
     }

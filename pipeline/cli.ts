@@ -98,6 +98,7 @@ async function main(): Promise<void> {
       cacheDir: path.join(root, 'pipeline', 'cache'),
       fetchImpl: fetch,
       refresh,
+      log: (line) => console.error(line),
     }),
     storage: lazyStorage(),
     resize: lazyResize,

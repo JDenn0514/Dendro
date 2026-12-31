@@ -356,8 +356,15 @@ async function speciesList(rest: string[], deps: CliDeps): Promise<number> {
       return 1;
     }
   }
+  // `include` passes the range gate inside the genera of the run. It adds no genus.
+  const listed = new Set(acceptedSymbols(rows, scope.genera));
+  const outside = scope.include.filter((symbol) => !listed.has(symbol));
+  if (outside.length > 0) {
+    console.error(`not an accepted symbol in the genera of the run: ${outside.join(', ')}. Add the genus with --genera.`);
+    return 1;
+  }
 
-  const wanted = [...new Set([...acceptedSymbols(rows, scope.genera), ...scope.include])].sort();
+  const wanted = [...listed].sort();
   const profiles: Record<string, PlantsProfile> = {};
   const distribution: Record<string, string[]> = {};
   const noProfile: string[] = [];

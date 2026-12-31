@@ -702,6 +702,15 @@ test('species list stops on an unknown symbol in include', async (t) => {
   assert.deepEqual(changes(exec), []);
 });
 
+test('species list stops on an include symbol outside the genera of the run', async (t) => {
+  const { root, deps, exec, err } = setup(t, checklistRoutes());
+  seedRun(root, { bucket: 'simple_lobed', states: 'CO', include: 'QUGA', channels: 'leaf' }, () => {});
+
+  assert.equal(await runCommand(['species', 'list', 'demo'], deps), 1);
+  assert.deepEqual(err, ['not an accepted symbol in the genera of the run: QUGA. Add the genus with --genera.']);
+  assert.deepEqual(changes(exec), []);
+});
+
 test('species list on the wrong branch stops before it reads or writes', async (t) => {
   const { root, deps, exec, http, err } = setup(t, checklistRoutes());
   seedRun(root, { bucket: 'simple_lobed', states: 'CO', genera: 'Quercus', channels: 'leaf' }, () => {});
