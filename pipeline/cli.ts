@@ -11,6 +11,7 @@ import { CDN_BASE, validateContent } from '../app/logic/content.js';
 import { runCommand, type CliDeps } from './lib/commands.ts';
 import { createHttp } from './lib/http.ts';
 import type { Chroma, Resize } from './lib/images.ts';
+import type { Compose } from './lib/intake_images.ts';
 import type { Exec } from './lib/run.ts';
 import type { Storage } from './lib/storage.ts';
 
@@ -36,6 +37,12 @@ const lazyResize: Resize = async (bytes, maxSide, quality) => {
 const lazyChroma: Chroma = async (bytes) => {
   const { chromaOf } = await import('./lib/chroma.ts');
   return chromaOf(bytes);
+};
+
+// The contact sheets of the intake need sharp too.
+const lazyCompose: Compose = async (tiles, out) => {
+  const { sharpCompose } = await import('./lib/sharp_compose.ts');
+  return sharpCompose(tiles, out);
 };
 
 function lazyStorage(): Storage {
@@ -94,6 +101,7 @@ async function main(): Promise<void> {
     storage: lazyStorage(),
     resize: lazyResize,
     chroma: lazyChroma,
+    compose: lazyCompose,
     validate: validateContent,
     cdnBase: CDN_BASE,
     now: () => new Date(),

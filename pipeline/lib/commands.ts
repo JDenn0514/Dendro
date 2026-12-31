@@ -72,6 +72,7 @@ import {
   parseJson as parseJsonBody,
 } from './json_fields.ts';
 import { intakeFrozen } from './intake_commands.ts';
+import type { Compose } from './intake_images.ts';
 import { appendJsonl, readJsonl } from './jsonl.ts';
 import { licenseAllowedAt } from './licenses.ts';
 import {
@@ -200,6 +201,8 @@ export interface CliDeps {
   resize: Resize;
   /** The colour measure. `pipeline/cli.ts` loads `chromaOf` on first use, so `ids check` needs no sharp. */
   chroma: Chroma;
+  /** Draws a contact sheet. `pipeline/cli.ts` loads `sharpCompose` on first use. */
+  compose: Compose;
   validate: (raw: RawContent) => ValidationResult;
   cdnBase: string;
   now: () => Date;

@@ -395,6 +395,7 @@ function setup(t: TestContext, routes: Map<string, Route> = new Map(), throwOn?:
     // The fixture bytes are five-byte stand-ins, not JPEGs. Every row scores as colour here.
     // A colour test sets `deps.chroma = chromaOf` and serves real JPEGs.
     chroma: async () => 100,
+    compose: async () => {},
     validate: validateContent,
     cdnBase: CDN_BASE,
     now: () => new Date(NOW),
