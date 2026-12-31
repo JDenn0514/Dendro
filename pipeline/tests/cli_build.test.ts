@@ -31,7 +31,7 @@ import { newScope, runDir, writeRun, type Exec } from '../lib/run.ts';
 import type { ReportData } from '../lib/report.ts';
 import { deferredStorage, memoryStorage } from '../lib/storage.ts';
 import type { Verdict } from '../lib/verdicts.ts';
-import { captureConsole } from './helpers.ts';
+import { captureConsole, photoFields } from './helpers.ts';
 
 const NOW = '2026-09-22T15:04:00Z';
 const TODAY = '2026-09-22';
@@ -1313,6 +1313,110 @@ test('images difficulty will not hide the last photo of a species no edge names'
   assert.equal(manifestOf(root)[0].difficulty, undefined);
   assert.equal(storage.objects.has(objectKey(HASH_C)), true);
   assert.equal(called(exec, 'git', 'commit'), undefined);
+});
+
+// ---- The audit files.
+
+const commitsOf = (exec: { calls: { command: string; args: string[] }[] }): number =>
+  exec.calls.filter((call) => call.command === 'git' && call.args[0] === 'commit').length;
+
+test('images fields sets step 3 and hard together, and step 2 clears hard', async (t) => {
+  const { root, deps, exec, out, err } = setup(t);
+  seed(root, {
+    manifest: [
+      row({ hash: HASH_A, target: 'QUGA', channel: 'leaf' }),
+      row({ hash: HASH_C, target: 'QUGA', channel: 'leaf' }),
+      row({ hash: HASH_D, target: 'QUGA', channel: 'leaf', difficulty: 'hard' }),
+    ],
+  });
+  writeJson(root, 'content/species.json', { QUGA: record() });
+  const list = [{ hash: HASH_C, ...photoFields({ step: 3 }) }, { hash: HASH_D, ...photoFields({ step: 2 }) }];
+  writeJson(root, 'audit.json', list);
+
+  assert.equal(await runCommand(['images', 'fields', '--from', 'audit.json'], deps), 0, err.join(' | '));
+  const [first, hard, clear] = manifestOf(root);
+  assert.equal('step' in first, false);
+  assert.deepEqual([hard.step, hard.difficulty], [3, 'hard']);
+  assert.deepEqual([clear.step, 'difficulty' in clear], [2, false]);
+  assert.deepEqual(clear.photo_features, ['shape', 'margin']);
+  assert.equal(commitsOf(exec), 1);
+  assert.ok(out.includes('photo fields set on 2 manifest rows for 2 hashes'));
+
+  assert.equal(await runCommand(['images', 'fields', '--from', 'audit.json'], deps), 0);
+  assert.equal(commitsOf(exec), 1);
+});
+
+test('images fields writes nothing on a bad value, a missing field, or an unknown hash', async (t) => {
+  const { root, deps, exec, err } = setup(t);
+  seed(root, { manifest: [row({ hash: HASH_C, target: 'QUGA', channel: 'leaf' })] });
+  writeJson(root, 'content/species.json', { QUGA: record() });
+  const { season: _season, ...short } = photoFields();
+  const cases: [unknown, RegExp][] = [
+    [[{ hash: HASH_C, ...photoFields({ season: 'monsoon' }) }], /season "monsoon" is not one of/],
+    [[{ hash: HASH_C, ...short }], /has no season/],
+    [[{ hash: HASH_A, ...photoFields() }], /no manifest row carries hash/],
+    [[{ hash: HASH_C, ...photoFields(), colour: 'red' }], /unknown field colour/],
+    [[{ hash: HASH_C, ...photoFields() }, { hash: HASH_C, ...photoFields() }], /comes twice/],
+    [[], /is empty/],
+  ];
+  for (const [list, message] of cases) {
+    err.length = 0;
+    writeJson(root, 'audit.json', list);
+    assert.equal(await runCommand(['images', 'fields', '--from', 'audit.json'], deps), 1);
+    assert.match(err.join('\n'), message);
+  }
+  assert.equal('step' in manifestOf(root)[0], false);
+  assert.equal(commitsOf(exec), 0);
+});
+
+test('images retire --from retires 3 hashes in one commit and removes their objects', async (t) => {
+  const { root, deps, exec, storage, err } = setup(t);
+  const gone = [HASH_A, HASH_C, HASH_D];
+  const stays = 'e'.repeat(64);
+  seed(root, { manifest: [...gone, stays].map((hash) => row({ hash, target: 'QUGA', channel: 'leaf' })) });
+  writeJson(root, 'content/species.json', { QUGA: record() });
+  for (const hash of [...gone, stays]) await storage.put(objectKey(hash), new Uint8Array([1]), 'image/jpeg');
+  writeJson(root, 'audit.json', gone.map((hash, i) => ({ hash, reason: `Reason ${i}.` })));
+
+  assert.equal(await runCommand(['images', 'retire', '--from', 'audit.json'], deps), 0, err.join(' | '));
+  assert.deepEqual(manifestOf(root).map((one) => one.retired_reason), ['Reason 0.', 'Reason 1.', 'Reason 2.', undefined]);
+  assert.deepEqual([...storage.objects.keys()], [objectKey(stays)]);
+  assert.equal(commitsOf(exec), 1);
+});
+
+test('images retire --from keeps every species unless the owner names it', async (t) => {
+  const { root, deps, exec, storage, out, err } = setup(t);
+  seed(root, { manifest: [row({ hash: HASH_C, target: 'QUGA', channel: 'leaf' })] });
+  writeJson(root, 'content/species.json', { QUGA: record() });
+  await storage.put(objectKey(HASH_C), new Uint8Array([1]), 'image/jpeg');
+  writeJson(root, 'audit.json', [{ hash: HASH_C, reason: 'Blurred.' }]);
+  const retire = ['images', 'retire', '--from', 'audit.json'];
+
+  assert.equal(await runCommand(retire, deps), 1);
+  assert.match(err.join('\n'), /QUGA would lose every photo and retire/);
+  assert.equal(storage.objects.size, 1);
+  assert.equal(commitsOf(exec), 0);
+
+  assert.equal(await runCommand([...retire, '--allow-species', 'QUGA'], deps), 0, err.join(' | '));
+  assert.equal(speciesOf(root).QUGA.retired, true);
+  assert.ok(out.includes('species retired: QUGA'));
+});
+
+test('images retire --from refuses the last shown row of a species no edge names', async (t) => {
+  const { root, deps, exec, err } = setup(t);
+  seed(root, {
+    manifest: [
+      row({ hash: HASH_C, target: 'QUGA', channel: 'leaf' }),
+      row({ hash: HASH_D, target: 'QUGA', channel: 'leaf', difficulty: 'hard' }),
+    ],
+  });
+  writeJson(root, 'content/species.json', { QUGA: record() });
+  writeJson(root, 'audit.json', [{ hash: HASH_C, reason: 'Blurred.' }]);
+  const retire = ['images', 'retire', '--from', 'audit.json', '--allow-species', 'QUGA'];
+  assert.equal(await runCommand(retire, deps), 1);
+  assert.ok(err.includes('error species.json: QUGA has no manifest image and no confusion edge'), err.join(' | '));
+  assert.equal(manifestOf(root)[0].retired, undefined);
+  assert.equal(commitsOf(exec), 0);
 });
 
 test('images difficulty on a content/ branch commits only the two content files', async (t) => {

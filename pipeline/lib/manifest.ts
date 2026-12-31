@@ -197,6 +197,32 @@ export function setDifficulty(
 }
 
 /**
+ * Pure. Sets the photo fields on every row that carries the hash, and keeps `difficulty` in line
+ * with the difficulty step: `hard` at step 3, and no value at step 1 or 2 (spec ruling 4). The
+ * fields go where `publishApproved` puts them.
+ */
+export function setPhotoFields(
+  rows: ManifestRow[],
+  hash: string,
+  fields: PhotoFields,
+): { rows: ManifestRow[]; matched: number } {
+  let matched = 0;
+  const next = rows.map((row) => {
+    if (row.hash !== hash) return row;
+    matched += 1;
+    const { difficulty: _old, retired, retired_reason, retired_at, ...rest } = row;
+    const out: ManifestRow = { ...rest };
+    for (const name of PHOTO_FIELD_NAMES) {
+      delete out[name];
+      Object.assign(out, { [name]: fields[name] });
+    }
+    if (fields.step === 3) out.difficulty = 'hard';
+    return retired === undefined ? out : { ...out, retired, retired_reason, retired_at };
+  });
+  return { rows: next, matched };
+}
+
+/**
  * Pure. The ids of the approved candidates whose manifest row is hard and not retired.
  * `photos fetch` has no image hash, so a row matches on the target, the channel of the
  * approve, and the origin. `publishApproved` copies all three from the candidate.

@@ -88,6 +88,7 @@ import {
   publishApproved,
   retireRows,
   setDifficulty,
+  setPhotoFields,
   shownRows,
   type Difficulty,
   type ManifestRow,
@@ -114,6 +115,7 @@ import {
   type ReportUnitRow,
 } from './report.ts';
 import {
+  flagValues,
   CONTENT_PATHS,
   csvList,
   errorMessage,
@@ -147,6 +149,7 @@ import { spellingVariants } from './spellings.ts';
 import { deferredStorage, type Storage } from './storage.ts';
 import { tsoRows } from './tso.ts';
 import {
+  PHOTO_FIELD_NAMES,
   VERDICT_KINDS,
   countByTargetChannel,
   decisionsToVerdicts,
@@ -155,6 +158,7 @@ import {
   validateVerdicts,
   type Decision,
   type EscalationCase,
+  type PhotoFields,
   type Verdict,
   type VerdictKind,
 } from './verdicts.ts';
@@ -256,6 +260,8 @@ const USAGE = `usage: node pipeline/cli.ts <command> [flags]
   run pr <name>
   run finish <name>
   images retire <hash> --reason "<text>"
+  images retire --from <file> [--allow-species <SYMBOL> ...]
+  images fields --from <file>
   images difficulty <hash> --set hard
   images difficulty <hash> --clear
   data sections
@@ -271,7 +277,7 @@ const USAGE = `usage: node pipeline/cli.ts <command> [flags]
 A flag name is kebab-case. A csv value splits on commas and each part is trimmed.
 --base names the ref that the append-only check and intake frozen read, and defaults to main.
 A run command that writes needs HEAD on content/<name>. run init checks it out.
-images retire, images difficulty, and species retire need a content/ branch.
+images retire, images fields, images difficulty, and species retire need a content/ branch.
 --refresh works on every command and bypasses the cache for that command.`;
 
 /** A first word that takes a second word. Every other command is one word. */
@@ -1024,6 +1030,7 @@ const COMMANDS: Record<string, Handler> = {
   'run pr': runPr,
   'run finish': runFinish,
   'images retire': imagesRetire,
+  'images fields': imagesFields,
   'images difficulty': imagesDifficulty,
   'species retire': speciesRetire,
   'ids check': idsCheck,
@@ -1389,6 +1396,7 @@ async function runFinish(rest: string[], deps: CliDeps): Promise<number> {
 }
 
 async function imagesRetire(rest: string[], deps: CliDeps): Promise<number> {
+  if (rest[0] === '--from') return imagesRetireFrom(rest, deps);
   const hash = positional(rest, 'images retire <hash> --reason "<text>"');
   const flags = parseFlags(rest.slice(1));
   const reason = flagValue(flags, 'reason');
@@ -1412,6 +1420,110 @@ async function imagesRetire(rest: string[], deps: CliDeps): Promise<number> {
   }
   const rows = `${result.retired} manifest row${result.retired === 1 ? '' : 's'}`;
   console.log(`${rows} retired for ${hash}`);
+  return 0;
+}
+
+/**
+ * The rows of an audit file: a JSON list with one object for each hash. A hash that comes twice,
+ * a hash that no manifest row carries, and a field that is missing or unknown are each a problem.
+ */
+function auditRows(
+  deps: CliDeps,
+  file: string,
+  fields: string[],
+  manifest: ManifestRow[],
+): { rows: Record<string, unknown>[]; problems: string[] } {
+  const list = asArray(readJsonFile(path.resolve(deps.root, file)));
+  if (list === null) return { rows: [], problems: [`${file} is not a JSON list`] };
+  const known = new Set(manifest.map((one) => one.hash));
+  const seen = new Set<string>();
+  const rows: Record<string, unknown>[] = [];
+  const problems: string[] = [];
+  list.forEach((value, i) => {
+    const row = asRecord(value);
+    const hash = asString(row?.hash);
+    if (row === null || hash === null) {
+      problems.push(`entry ${i + 1} has no hash`);
+      return;
+    }
+    if (seen.has(hash)) problems.push(`${hash} comes twice`);
+    if (!known.has(hash)) problems.push(`no manifest row carries hash ${hash}`);
+    seen.add(hash);
+    for (const name of fields) if (row[name] === undefined) problems.push(`${hash} has no ${name}`);
+    for (const name of Object.keys(row)) {
+      if (name !== 'hash' && !fields.includes(name)) problems.push(`${hash} has the unknown field ${name}`);
+    }
+    rows.push(row);
+  });
+  if (list.length === 0) problems.push(`${file} is empty`);
+  return { rows, problems };
+}
+
+function refused(problems: string[]): number {
+  for (const one of problems) console.error(one);
+  console.error('nothing written');
+  return 1;
+}
+
+/** `images retire --from`: retires many rows in one commit, with a guard on whole species. */
+async function imagesRetireFrom(rest: string[], deps: CliDeps): Promise<number> {
+  const file = flagValue(parseFlags(rest), 'from');
+  if (file === null) throw new Error('images retire --from needs a file');
+  const allowed = new Set(flagValues(rest, 'allow-species'));
+  const before = readManifest(deps.root);
+  const { rows, problems } = auditRows(deps, file, ['reason'], before);
+  for (const one of rows) {
+    if (typeof one.reason !== 'string' || one.reason.trim() === '') problems.push(`${String(one.hash)} has an empty reason`);
+  }
+  if (problems.length > 0) return refused(problems);
+
+  const at = isoNow(deps).slice(0, 10);
+  let after = before;
+  let count = 0;
+  for (const one of rows) {
+    const result = retireRows(after, String(one.hash), String(one.reason), at);
+    after = result.rows;
+    count += result.retired;
+  }
+  const species = readSpecies(deps.root);
+  const live = new Set(Object.keys(species).filter((symbol) => !isRetired(species[symbol])));
+  markRetiredSpecies(species, after, at);
+  const gone = [...live].filter((symbol) => isRetired(species[symbol]));
+  const guarded = gone.filter((symbol) => !allowed.has(symbol));
+  if (guarded.length > 0) {
+    return refused(guarded.map((symbol) =>
+      `${symbol} would lose every photo and retire. Ask the owner, then add --allow-species ${symbol}.`));
+  }
+  // The validator refuses a live species with no shown photo that no confusion edge names.
+  const subject = `retire ${rows.length} image${rows.length === 1 ? '' : 's'} from the audit`;
+  if (!(await commitRetire(deps, species, before, after, subject))) return 1;
+  console.log(`${count} manifest row${count === 1 ? '' : 's'} retired for ${rows.length} hash${rows.length === 1 ? '' : 'es'}`);
+  if (gone.length > 0) console.log(`species retired: ${gone.join(', ')}`);
+  return 0;
+}
+
+/** `images fields --from`: sets the photo fields of the owner's audit on the published rows. */
+async function imagesFields(rest: string[], deps: CliDeps): Promise<number> {
+  const file = flagValue(parseFlags(rest), 'from');
+  if (file === null) throw new Error('images fields needs --from <file>');
+  const before = readManifest(deps.root);
+  const { rows, problems } = auditRows(deps, file, PHOTO_FIELD_NAMES, before);
+  if (problems.length > 0) return refused(problems);
+  let after = before;
+  let count = 0;
+  for (const { hash, ...fields } of rows) {
+    // The validator checks each value on the row, before anything is written.
+    const result = setPhotoFields(after, String(hash), fields as unknown as PhotoFields);
+    after = result.rows;
+    count += result.matched;
+  }
+  if (JSON.stringify(after) === JSON.stringify(before)) {
+    console.log('no manifest row changed');
+    return 0;
+  }
+  const subject = `set the photo fields of ${rows.length} image${rows.length === 1 ? '' : 's'}`;
+  if (!(await commitContent(deps, readSpecies(deps.root), after, subject))) return 1;
+  console.log(`photo fields set on ${count} manifest row${count === 1 ? '' : 's'} for ${rows.length} hash${rows.length === 1 ? '' : 'es'}`);
   return 0;
 }
 
