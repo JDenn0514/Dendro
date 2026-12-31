@@ -189,3 +189,10 @@ test('conflictText names both verdicts and the way out', () => {
     /is an owner decision\. --replace does not change it\. Remove the staged row or change it to match\.$/,
   );
 });
+
+test('a staged row takes no photo object', () => {
+  const line = JSON.stringify({ ...row(A.id, 'approve', { channel: 'leaf' }), photo: { step: 1 } });
+  const parsed = parseStagedLines(line, 'QUGA.jsonl');
+  assert.deepEqual(parsed.rows, []);
+  assert.match(parsed.errors[0], /QUGA\.jsonl:1: unknown field photo/);
+});

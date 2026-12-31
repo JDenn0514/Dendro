@@ -1,6 +1,23 @@
 import type { TestContext } from 'node:test';
 
 import type { Exec } from '../lib/run.ts';
+import type { PhotoFields } from '../lib/verdicts.ts';
+
+/** The photo object of an intake approve, on a plain leaf unless `over` changes it. */
+export function photoFields(over: Partial<PhotoFields> = {}): PhotoFields {
+  return {
+    step: 1,
+    usual_look: true,
+    season: 'summer',
+    growth_stage: 'mature',
+    photo_features: ['shape', 'margin'],
+    side: 'upper',
+    scale: 'none',
+    not_for: [],
+    rules: '2026-10',
+    ...over,
+  };
+}
 
 export interface ExecCall {
   command: string;

@@ -17,6 +17,10 @@ import {
   validateVerdicts,
 } from '../lib/verdicts.ts';
 import type { Verdict, VerdictKind, Decision } from '../lib/verdicts.ts';
+import { PHOTO_FIELDS } from '../../app/logic/content.js';
+import { KEY_FEATURES } from '../../app/logic/step.js';
+import { GROWTH_STAGES, SCALES, SEASONS } from '../intake/schemas.mjs';
+import { photoFields } from './helpers.ts';
 
 const AT = '2026-09-22';
 const CHANNELS = ['leaf', 'bark', 'fruit'];
@@ -415,4 +419,28 @@ test('validateVerdicts returns no error for a clean set of rows', () => {
     verdict('c3', 'escalate'),
   ];
   assert.deepEqual(validateVerdicts(rows, candidatesFor(rows), CHANNELS), []);
+});
+
+test('validateVerdicts takes a photo object on an approve only, and checks each field', () => {
+  const errorsOf = (kind: VerdictKind, photo: unknown): string[] => {
+    const row = verdict('p1', kind, { channel: 'leaf', photo: photo as Verdict['photo'] });
+    return validateVerdicts([row], [candidate('p1')], CHANNELS);
+  };
+  assert.deepEqual(errorsOf('approve', photoFields()), []);
+  assert.match(errorsOf('approve', photoFields({ season: 'fall' }))[0], /p1 has a bad photo object: season "fall"/);
+  assert.match(errorsOf('approve', { ...photoFields(), whole: true })[0], /unknown field whole/);
+  const { step: _step, ...noStep } = photoFields();
+  assert.match(errorsOf('approve', noStep)[0], /it has no step/);
+  assert.match(errorsOf('approve', null)[0], /not an object/);
+  assert.match(errorsOf('reject', photoFields())[0], /only an approve/);
+  assert.match(errorsOf('escalate', photoFields())[0], /only an approve/);
+});
+
+test('the photo fields of the validator hold the value lists of the judge schema', () => {
+  assert.deepEqual(PHOTO_FIELDS.season, SEASONS);
+  assert.deepEqual(PHOTO_FIELDS.scale, SCALES);
+  assert.deepEqual(PHOTO_FIELDS.growth_stage, GROWTH_STAGES);
+  for (const part of ['leaf', 'bark', 'fruit'] as const) {
+    for (const key of KEY_FEATURES[part]) assert.ok(PHOTO_FIELDS.photo_features[part].includes(key));
+  }
 });

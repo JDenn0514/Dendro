@@ -3,8 +3,11 @@ import path from 'node:path';
 import type { Candidate } from './candidates.ts';
 import { stopRule, validateVerdicts, type Verdict } from './verdicts.ts';
 
-/** A verdict as a judge stages it. `photos apply` adds `checked_by` and `checked_at`. */
-export type StagedVerdict = Omit<Verdict, 'checked_by' | 'checked_at'>;
+/**
+ * A verdict as a judge stages it. `photos apply` adds `checked_by` and `checked_at`. A staged
+ * row has no `photo` object: only `intake check` writes one, from the owner's calls.
+ */
+export type StagedVerdict = Omit<Verdict, 'checked_by' | 'checked_at' | 'photo'>;
 
 /** The `checked_by` of a row that `run finish` wrote from decisions.json. */
 export const OWNER = 'owner';

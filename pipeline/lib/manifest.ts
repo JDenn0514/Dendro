@@ -1,11 +1,13 @@
 import type { Candidate } from './candidates.ts';
 import { approvedVerdicts } from './verdicts.ts';
-import type { Verdict } from './verdicts.ts';
+import { PHOTO_FIELD_NAMES } from './verdicts.ts';
+import type { PhotoFields, Verdict } from './verdicts.ts';
 import { JPEG_QUALITY, MAX_SIDE, objectKey, sha256Hex } from './images.ts';
 import type { Resize } from './images.ts';
 import type { Storage } from './storage.ts';
 
-export interface ManifestRow {
+/** The photo fields are on a row that came through the photo intake, and on no other. */
+export interface ManifestRow extends Partial<PhotoFields> {
   hash: string;
   target: string;
   channel: string;
@@ -132,12 +134,25 @@ export async function publishApproved(input: {
       checked_at: verdict.checked_at,
       note: verdict.note,
     };
-    // photo-check tags a distant or cluttered photo `hard`. The app holds it back.
-    if (verdict.tags.includes(HARD_TAG)) row.difficulty = 'hard';
+    const { photo } = verdict;
+    if (photo !== undefined) {
+      for (const name of PHOTO_FIELD_NAMES) Object.assign(row, { [name]: photo[name] });
+    }
+    // The app holds a hard photo back until it reads the difficulty step itself.
+    if (approvedHard(verdict)) row.difficulty = 'hard';
     rows.push(row);
   }
 
   return { rows, uploaded, skipped, hashes };
+}
+
+/**
+ * The build gives the new row of this approve `difficulty: "hard"`. An intake approve is hard
+ * at difficulty step 3 (spec ruling 4). An older approve is hard when it has the `hard` tag.
+ */
+function approvedHard(verdict: Verdict): boolean {
+  if (verdict.photo !== undefined) return verdict.photo.step === 3;
+  return verdict.tags.includes(HARD_TAG);
 }
 
 // Pure. The caller removes the object after the validator and the append-only
@@ -185,8 +200,8 @@ export function setDifficulty(
  * Pure. The ids of the approved candidates whose manifest row is hard and not retired.
  * `photos fetch` has no image hash, so a row matches on the target, the channel of the
  * approve, and the origin. `publishApproved` copies all three from the candidate.
- * An approve with no row yet is hard when it has the `hard` tag, because the build gives
- * its row `difficulty: "hard"`. A row that is there wins over the tag.
+ * An approve with no row yet is hard when the build gives its row `difficulty: "hard"`. A
+ * row that is there wins over the approve.
  */
 export function hardCandidateIds(
   rows: ManifestRow[],
@@ -207,8 +222,8 @@ export function hardCandidateIds(
     const candidate = byId.get(verdict.candidate_id);
     if (candidate === undefined || verdict.channel === null) continue;
     const key = keyOf(candidate.target, verdict.channel, candidate.origin);
-    const tagged = !present.has(key) && verdict.tags.includes(HARD_TAG);
-    if (hard.has(key) || tagged) ids.add(candidate.id);
+    const pending = !present.has(key) && approvedHard(verdict);
+    if (hard.has(key) || pending) ids.add(candidate.id);
   }
   return ids;
 }

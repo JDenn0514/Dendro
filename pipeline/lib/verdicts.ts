@@ -1,4 +1,6 @@
+import { PHOTO_FIELDS, photoFieldErrors } from '../../app/logic/content.js';
 import type { Candidate } from './candidates.ts';
+import { asRecord } from './json_fields.ts';
 
 export type VerdictKind = 'approve' | 'reject' | 'escalate';
 export type EscalationCase = 'mismatch' | 'license' | 'quality';
@@ -9,6 +11,26 @@ export const VERDICT_KINDS: VerdictKind[] = ['approve', 'reject', 'escalate'];
 /** The cases an escalation may carry. `cli photos verdict --case` rejects any other value. */
 export const ESCALATION_CASES: EscalationCase[] = ['mismatch', 'license', 'quality'];
 
+/** The photo fields of an intake approve. `build` copies them onto the new manifest row. */
+export interface PhotoFields {
+  /** The difficulty step. */
+  step: 1 | 2 | 3;
+  usual_look: boolean;
+  season: string;
+  growth_stage: string | null;
+  /** The photo features at `clear`, the depth feature included. */
+  photo_features: string[];
+  /** Null on every part but a leaf. */
+  side: string | null;
+  scale: string;
+  not_for: string[];
+  /** The month of the frozen brief and rule. */
+  rules: string;
+}
+
+/** The photo fields in the order that a manifest row holds them. */
+export const PHOTO_FIELD_NAMES = Object.keys(PHOTO_FIELDS) as (keyof PhotoFields)[];
+
 export interface Verdict {
   candidate_id: string;
   verdict: VerdictKind;
@@ -18,6 +40,8 @@ export interface Verdict {
   note: string;
   checked_by: string;
   checked_at: string;
+  /** Only on an approve of an intake run. */
+  photo?: PhotoFields;
 }
 
 /** An approve names its channel. A reject does not need one. */
@@ -194,6 +218,18 @@ export function countByTargetChannel(
   return counts;
 }
 
+/** The photo object holds each photo field and no other. The app's validator checks the values. */
+function photoErrors(photo: unknown, channel: string): string[] {
+  const fields = asRecord(photo);
+  if (fields === null) return ['it is not an object'];
+  const names: string[] = PHOTO_FIELD_NAMES;
+  return [
+    ...names.filter((name) => fields[name] === undefined).map((name) => `it has no ${name}`),
+    ...Object.keys(fields).filter((name) => !names.includes(name)).map((name) => `unknown field ${name}`),
+    ...photoFieldErrors({ ...fields, channel }),
+  ];
+}
+
 /** One message per bad row. `cli build` and `cli run finish` print them and exit 1. */
 export function validateVerdicts(
   verdicts: Verdict[],
@@ -217,7 +253,12 @@ export function validateVerdicts(
       errors.push(`verdicts.jsonl: ${row.candidate_id} has an unknown case ${String(row.case)}`);
       continue;
     }
-    if (row.verdict !== 'approve') continue;
+    if (row.verdict !== 'approve') {
+      if (row.photo !== undefined) {
+        errors.push(`verdicts.jsonl: ${row.candidate_id} has a photo object, and only an approve can have one`);
+      }
+      continue;
+    }
     if (row.channel === null || row.channel.trim() === '') {
       errors.push(`verdicts.jsonl: ${row.candidate_id} is an approve with no channel`);
       continue;
@@ -227,6 +268,11 @@ export function validateVerdicts(
         `verdicts.jsonl: ${row.candidate_id} is an approve on channel ${row.channel}, which this run does not cover`,
       );
       continue;
+    }
+    if (row.photo !== undefined) {
+      for (const message of photoErrors(row.photo, row.channel)) {
+        errors.push(`verdicts.jsonl: ${row.candidate_id} has a bad photo object: ${message}`);
+      }
     }
     const slash = candidate.target.indexOf('/');
     if (slash === -1) continue;
