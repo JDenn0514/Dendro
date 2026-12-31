@@ -1,0 +1,902 @@
+{
+  "name": "intake_pilot",
+  "bucket": "simple_lobed",
+  "concepts": [],
+  "concept_exemplars": {},
+  "states": [
+    "CA"
+  ],
+  "genera": [
+    "Quercus"
+  ],
+  "include": [
+    "QULO"
+  ],
+  "channels": [
+    "leaf",
+    "bark",
+    "fruit"
+  ],
+  "created_at": "2026-12-31T16:16:39Z",
+  "species": [
+    "QUAG",
+    "QUAGA",
+    "QUAGO",
+    "QUBE5",
+    "QUCE2",
+    "QUCH2",
+    "QUCHC",
+    "QUCHN",
+    "QUCO7",
+    "QUDO",
+    "QUDU",
+    "QUDU4",
+    "QUDUD",
+    "QUDUD2",
+    "QUDUE",
+    "QUDUG",
+    "QUEN",
+    "QUGA4",
+    "QUGAG2",
+    "QUGAS",
+    "QUIL2",
+    "QUJO3",
+    "QUKE",
+    "QULO",
+    "QUPA10",
+    "QUPA6",
+    "QUPA8",
+    "QUPAS2",
+    "QUTO",
+    "QUTU2",
+    "QUWI2",
+    "QUWIF",
+    "QUWIW"
+  ],
+  "dropped": [
+    {
+      "symbol": "QUAC2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUAC3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUAC80",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUAJ",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUAL",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUAL2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUAL3",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUAR",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUAR2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUAS3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUAT",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUAU",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUBE",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBE2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBE3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBE4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBE8",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBE9",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBI",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUBI2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBL",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBO2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUBR",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBR2",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUBU",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBU2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUBU3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUBY",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUCA",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUCA2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUCA3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUCA7",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUCE",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUCH",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUCH4",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUCH5",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUCO2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUCO3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUCO4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUCO5",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUCOC",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUCOT",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUCR",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUDE",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUDE2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUDE3",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUDE4",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUDI",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUDI2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUEG",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUEL",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUEM",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUEP",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUERC",
+      "reason": "not a species"
+    },
+    {
+      "symbol": "QUEX",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUFA",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUFA2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUFE",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUFE2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUFI",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUFO",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUFR",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUFU",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGA",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGA2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUGA3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUGAB2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGAF",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUGAG",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGE",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGE2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGI",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUGL2",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUGR",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGR2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGR3",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUGR4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUGU",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUHA",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUHA2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUHA3",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUHA4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUHAH",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUHAT",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUHE",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUHE2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUHEH",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUHEM",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUHI",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUHO",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUHU",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUHY",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUIL",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUIM",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUIN",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUIN2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUIN3",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUIN4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUIN5",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUIN6",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUIN7",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUJA",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUJO",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUJO4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QULA",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QULA2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QULA3",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QULE",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QULU",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QULY",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMA",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUMA13",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMA2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMA3",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMA4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUMA5",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUMAA2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMAD",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMAM",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMAM2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUME",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUME2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUMI",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMI2",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUMO",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMO2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUMO3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUMO4",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMO5",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUMU",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUMU2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUMU3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUMY",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUNE",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUNE2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUNE3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUNI",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUOB",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUOG",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUOR",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUOV",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUPA",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUPA2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUPA3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUPA4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUPA5",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUPAP2",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUPAT",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUPE2",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUPH",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUPO",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUPO2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUPR",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUPS",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUPU",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUPU80",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QURE",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QURI",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QURO",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QURO2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QURO3",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QURO4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QURU",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QURU2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QURU3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QURU4",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QURUA",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QURUR",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSA",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUSA2",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUSA3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUSC",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUSC2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUSE2",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUSH",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSHS",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSHS2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSHS3",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSI",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSI2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSIB",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSIS",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSM",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUST",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUST2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUST3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUST4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUSU2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUSU3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUSU4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUSU5",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUSU6",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUTA",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUTE",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUTH",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUTO2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUTO3",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUTO4",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUTR",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUVA",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUVA2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUVA3",
+      "reason": "not a tree"
+    },
+    {
+      "symbol": "QUVA5",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUVE",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUVE2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUVI",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUVI2",
+      "reason": "out of range"
+    },
+    {
+      "symbol": "QUWA",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUWA2",
+      "reason": "hybrid"
+    },
+    {
+      "symbol": "QUWI",
+      "reason": "hybrid"
+    }
+  ],
+  "fetch_failures": 0,
+  "mono_dropped": 0,
+  "capped": [],
+  "intake": "sonnet-fr"
+}
